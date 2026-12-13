@@ -22,6 +22,7 @@ NAMES = {
     "gpt-6-astra": "GPT-6 Astra", "gpt-6.1-terra": "GPT-6.1 Terra",
     "gemini-4-hydrogen": "Gemini 4 Hydrogen",
     "gemini-4-neon": "Gemini 4 Neon", "gpt-6.2-astra": "GPT-6.2 Astra",
+    "gpt-6.3-astra": "GPT-6.3 Astra",
     "gemini-4-carbon": "Gemini 4 Carbon", "kimi-k3.1-pro": "Kimi K3.1 Pro",
     "claude-opus-5.5": "Claude Opus 5.5", "claude-sonnet-5.5": "Claude Sonnet 5.5",
     "claude-fable-5.2": "Claude Fable 5.2",
@@ -34,7 +35,7 @@ TASK_NAMES = {"пальцы": "Пальцы", "портрет": "Портрет"
 HTML_TASKS = {"заставка": "intro.html", "3d-сцена": "city.html"}
 PORTRAIT_MODELS = {
     "qwen/qwen4-max-preview", "google/gemini-4-hydrogen", "apple/apple-intelligence",
-    "google/gemini-4-neon", "openai/gpt-6.2-astra",
+    "google/gemini-4-neon", "openai/gpt-6.2-astra", "openai/gpt-6.3-astra",
 }
 # Правки только для просмотра. Хеш привязывает их к конкретному ответу модели.
 CITY_FIXES = {
@@ -214,6 +215,9 @@ def collect():
         if m == "apple/apple-intelligence":
             models[-1]["video"] = {"url": "https://www.youtube.com/shorts/hPdhELMrhA4",
                                    "publish_at": "2026-11-18T19:00:00+03:00"}
+        if m == "openai/gpt-6.3-astra":
+            models[-1]["video"] = {"url": "https://www.youtube.com/shorts/7Ho4li7JCs0",
+                                   "publish_at": "2026-12-13T20:52:03+03:00"}
         if all_runs[0].get("cost_kind") == "hypothetical_release_price":
             models[-1]["assumed_usd_per_million"] = all_runs[0]["usd_per_million"]
     return sorted(models, key=lambda m: (not m["complete"], -(m["total"] or 0), m["id"]))

@@ -1,7 +1,78 @@
 {
-  "updated": "2026-11-19",
+  "updated": "2026-12-12",
   "reference": "anthropic/claude-opus-5.5",
   "models": [
+    {
+      "id": "openai/gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "complete": true,
+      "tasks": {
+        "пальцы": 10.0,
+        "портрет": 10.0,
+        "заставка": 10.0,
+        "3d-сцена": 10.0
+      },
+      "task_usage": {
+        "пальцы": {
+          "runs": 5,
+          "tokens_in": 25268,
+          "tokens_out": 249,
+          "tokens_total": 25517,
+          "cost": 0.1109328,
+          "estimated": true
+        },
+        "портрет": {
+          "runs": 1,
+          "tokens_in": 145770,
+          "tokens_out": 17248,
+          "tokens_total": 163018,
+          "cost": 0.897872,
+          "estimated": true
+        },
+        "заставка": {
+          "runs": 1,
+          "tokens_in": 4437,
+          "tokens_out": 16132,
+          "tokens_total": 20569,
+          "cost": 0.6554831999999999,
+          "estimated": true
+        },
+        "3d-сцена": {
+          "runs": 1,
+          "tokens_in": 14097,
+          "tokens_out": 25736,
+          "tokens_total": 39833,
+          "cost": 1.1091408,
+          "estimated": true
+        }
+      },
+      "works": {
+        "заставка": {
+          "url": "works/openai/gpt-6.3-astra/intro.html"
+        },
+        "3d-сцена": {
+          "url": "works/openai/gpt-6.3-astra/city.html"
+        },
+        "портрет": {
+          "url": "works/openai/gpt-6.3-astra/portrait.svg"
+        }
+      },
+      "quality": 10.0,
+      "efficiency": 5.627632770998433,
+      "total": 86.8828983129953,
+      "price": 2.7734288,
+      "calls": 8,
+      "seconds": 1713.6,
+      "tokens_out": 59365,
+      "fingers": 5,
+      "correct": 5,
+      "last": "2026-12-12",
+      "duel": null,
+      "video": {
+        "url": "https://www.youtube.com/shorts/7Ho4li7JCs0",
+        "publish_at": "2026-12-13T20:52:03+03:00"
+      }
+    },
     {
       "id": "openai/gpt-6-astra",
       "name": "GPT-6 Astra",
