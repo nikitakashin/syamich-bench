@@ -143,6 +143,7 @@ details { margin-top: 6px; }
 summary { width: fit-content; max-width: 100%; padding: 12px 0; cursor: pointer; color: var(--cyan); font: 13px/1.45 var(--mono); }
 .signature { display: block; color: var(--pink); font: 14px var(--mono); margin-top: 12px; }
 footer { border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+.footer-inner nav { flex-wrap: wrap; gap: 0 20px; }
 .footer-inner { justify-content: space-between; min-height: 65px; gap: 12px; font: 13px var(--mono); }
 @media (max-width: 850px) {
   .wrap { width: calc(100% - 40px); }
