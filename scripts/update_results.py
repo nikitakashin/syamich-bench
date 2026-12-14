@@ -9,6 +9,8 @@ from html import escape
 from pathlib import Path
 from xml.etree.ElementTree import ParseError, fromstring
 
+from publish_data import publish
+
 SITE = Path(__file__).resolve().parents[1]
 LIFE = SITE.parent
 parser = argparse.ArgumentParser(description=__doc__)
@@ -308,6 +310,7 @@ def main():
     data = {"updated": updated, "reference": "anthropic/claude-opus-5.5", "models": models}
     (SITE / "data/results.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     index.write_text(page)
+    publish(data)
     for m in models:
         print(m["name"], display(m["total"]), "в зачёте" if m["complete"] else "в процессе")
 

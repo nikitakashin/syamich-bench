@@ -13,13 +13,13 @@
 ```sh
 python3 -B scripts/update_results.py
 git status --short
-git diff -- index.html data/results.json
+git diff -- index.html index.md data/results.json
 ```
 
 Скрипт читает готовые измерения и авторские оценки из `../youtube/Ресерч/model-duel` и отдельные дуэли из `../шоу/сямыч-бенч-дуэль`. Пути можно передать через `--bench` и `--duels`. Для каждой работы он копирует в `works/` тот HTML-файл, который открывается из терминального бенчмарка. Ссылки попадают в таблицу и в `data/results.json`. У Kimi и Sonnet рядом с оригиналами городов доступны отдельные копии с исправлениями для просмотра. Правки привязаны к SHA-256 конкретного ответа. Оценки относятся к оригиналам. После проверки зафиксируйте снимок и обновите обе ветки одной командой.
 
 ```sh
-git add index.html data/results.json works/
+git add index.html index.md data/results.json works/
 git commit -m "Обновить результаты бенчмарка"
 git push --atomic origin main main:gh-pages
 ```
@@ -29,3 +29,5 @@ git push --atomic origin main main:gh-pages
 Незавершённые прогоны идут после зачётных при любом порядке сортировки. Предварительные баллы видны в деталях. Столбец цены содержит сумму зарегистрированных цен за ответы данной модели, включая оценку по тарифам API для запусков по подписке.
 
 Пиксельные портреты в шапке — работы Opus, Astra и Fable из задания «Портрет».
+
+Для проверки разметки списка и Markdown без повторного запуска тестов выполни `python3 scripts/publish_data.py --check`. Для обновления из текущего JSON убери `--check`.
