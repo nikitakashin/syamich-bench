@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AI Native Сямыч — Intro</title>
+<style>
+  *, *::before, *::after {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #03050b;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+
+  .stage-bg {
+    position: fixed;
+    inset: -10%;
+    background:
+      radial-gradient(ellipse 46% 68% at 50% 48%, rgba(0, 212, 255, 0.085), transparent 65%),
+      radial-gradient(ellipse 52% 60% at 50% 62%, rgba(139, 92, 246, 0.075), transparent 70%),
+      #03050b;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  #frame {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: min(100vw, 56.25vh);
+    height: min(100vh, 177.7778vw);
+    aspect-ratio: 9 / 16;
+    background: #04060d;
+    box-shadow:
+      0 0 80px rgba(0, 0, 0, 0.9),
+      0 0 120px rgba(0, 215, 255, 0.06);
+  }
+</style>
+</head>
+<body>
+<div class="stage-bg"></div>
+<canvas id="frame" width="1080" height="1920"></canvas>
+
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('frame');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const W = 1080;
+  const H = 1920;
+  const CX = W * 0.5;
+  const CY = H * 0.5;
+  const DURATION = 5000;
+  const TAU = Math.PI * 2;
+
+  // Offscreen buffers for crisp chromatic glitch & specular sweep
+  const titleBuf = document.createElement('canvas');
+  titleBuf.width = W;
+  titleBuf.height = 460;
+  const tctx = titleBuf.getContext('2d');
+
+  const titleR = document.createElement('canvas');
+  titleR.width = W;
+  titleR.height = 460;
+  const rctx = titleR.getContext('2d');
+
+  const titleB = document.createElement('canvas');
+  titleB.width = W;
+  titleB.height = 460;
+  const bctx = titleB.getContext('2d');
+
+  const maskBuf = document.createElement('canvas');
+  maskBuf.width = W;
+  maskBuf.height = 460;
+  const mctx = maskBuf.getContext('2d');
+
+  // Pre-rendered film grain tile for rich cinematic texture
+  const grainSize = 256;
+  const grainCanvas = document.createElement('canvas');
+  grainCanvas.width = grainSize;
+  grainCanvas.height = grainSize;
+  const gctx = grainCanvas.getContext('2d');
+
+  // Deterministic PRNG
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // Generate film grain texture once
+  {
+    const rng = mulberry32(20261219);
+    const img = gctx.createImageData(grainSize, grainSize);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = Math.floor(rng() * 255);
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+    gctx.putImageData(img, 0, 0);
+  }
+
+  // Math & easing helpers
+  const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const seg = (p, a, b) => clamp((p - a) / (b - a), 0, 1);
+  const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+  const easeInCubic = t => t * t * t;
+  const easeOutQuart = t => 1 - Math.pow(1 - t, 4);
+  const easeInOutQuart = t => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
+  const easeOutExpo = t => (t === 1 ? 1 : 1 - Math.pow(2, -10 * t));
+  const easeOutBack = t => {
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+  const hash1 = n => {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  };
+
+  // Bespoke geometric Cyrillic wordmark: «СЯМЫЧ»
+  // Harmonized 19px stroke weight, chamfered tech terminals, 100-unit cap height
+  const GLYPHS = [
+    {
+      ch: 'С',
+      w: 72,
+      d: 'M 72 0 H 16 L 0 16 V 84 L 16 100 H 72 V 81 H 24 L 19 76 V 24 L 24 19 H 72 Z'
+    },
+    {
+      ch: 'Я',
+      w: 76,
+      d: 'M 16 0 H 76 V 100 H 56 V 59 H 46 L 22 100 H 0 L 25 59 H 16 L 0 43 V 16 Z ' +
+         'M 23 19 H 56 V 40 H 23 L 19 36 V 23 Z'
+    },
+    {
+      ch: 'М',
+      w: 96,
+      d: 'M 0 0 H 21 L 48 49 L 75 0 H 96 V 100 H 76 V 34 L 54 77 H 42 L 20 34 V 100 H 0 Z'
+    },
+    {
+      ch: 'Ы',
+      w: 94,
+      d: 'M 0 0 H 19 V 40 H 48 L 62 54 V 86 L 48 100 H 0 Z ' +
+         'M 19 59 H 39 L 43 63 V 77 L 39 81 H 19 Z ' +
+         'M 75 0 H 94 V 100 H 75 Z'
+    },
+    {
+      ch: 'Ч',
+      w: 76,
+      d: 'M 0 0 H 19 V 40 L 23 44 H 57 V 0 H 76 V 100 H 57 V 63 H 14 L 0 49 Z'
+    }
+  ];
+
+  const GLYPH_GAP = 15;
+  let totalWordWidth = -GLYPH_GAP;
+  GLYPHS.forEach(g => {
+    g.x = totalWordWidth + GLYPH_GAP;
+    g.path = new Path2D(g.d);
+    totalWordWidth = g.x + g.w;
+  });
+
+  // Scene geometry: 3D Fibonacci Neural Network
+  const NODE_COUNT = 68;
+  const nodes = [];
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < NODE_COUNT; i++) {
+    const y = 1 - (i / (NODE_COUNT - 1)) * 2;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = goldenAngle * i;
+    nodes.push({
+      x: Math.cos(theta) * r,
+      y,
+      z: Math.sin(theta) * r,
+      hue: i % 3 === 0 ? '#00f0ff' : (i % 3 === 1 ? '#9d5cff' : '#ff2f92'),
+      size: 2.6 + hash1(i * 3.1) * 3.4,
+      phase: hash1(i * 7.7) * TAU
+    });
+  }
+
+  const edges = [];
+  for (let i = 0; i < NODE_COUNT; i++) {
+    const dists = [];
+    for (let j = 0; j < NODE_COUNT; j++) {
+      if (i === j) continue;
+      const dx = nodes[i].x - nodes[j].x;
+      const dy = nodes[i].y - nodes[j].y;
+      const dz = nodes[i].z - nodes[j].z;
+      dists.push({ j, d: dx * dx + dy * dy + dz * dz });
+    }
+    dists.sort((a, b) => a.d - b.d);
+    for (let k = 0; k < 3; k++) {
+      const j = dists[k].j;
+      if (i < j && dists[k].d < 0.72) {
+        edges.push({
+          a: i,
+          b: j,
+          phase: hash1(i * 19.3 + j * 5.7),
+          speed: 1 + Math.floor(hash1(i * 2.3 + j) * 2)
+        });
+      }
+    }
+  }
+
+  // Code stream columns (authentic AI & vibe-coding tokens)
+  const CODE_LINES = [
+    'const ai = await core.boot()',
+    'nn.Linear(4096, 1024)',
+    'loss: 0.0021 ↓',
+    'attention(Q, K, V)',
+    'torch.compile(model)',
+    'prompt -> AST -> ship()',
+    'grad.backward()',
+    'softmax(logits / 0.7)',
+    '// vibe coding mode',
+    'agent.think(depth=∞)',
+    'ctx.globalAlpha = 1',
+    '0xA1F0 0x9E3C',
+    'tokens/s: 148.6',
+    'weights.sync(true)',
+    'yield* stream(idea)',
+    'vector.normalize()',
+    'epoch: 128 // optimal',
+    'compile("neural.wgsl")'
+  ];
+
+  const codeStreams = [];
+  {
+    const rng = mulberry32(7731);
+    const cols = 16;
+    for (let i = 0; i < cols; i++) {
+      const side = (i + 0.5) / cols;
+      const x = side * W + (rng() - 0.5) * 32;
+      const speedCycles = 1 + Math.floor(rng() * 2); // integer for seamless loop
+      const offset = rng();
+      const depth = 0.35 + rng() * 0.65;
+      const items = [];
+      const count = 4 + Math.floor(rng() * 3);
+      for (let k = 0; k < count; k++) {
+        items.push({
+          text: CODE_LINES[Math.floor(rng() * CODE_LINES.length)],
+          yFrac: (k / count) + (rng() - 0.5) * 0.06,
+          bright: rng() > 0.76
+        });
+      }
+      codeStreams.push({ x, speedCycles, offset, depth, items, tint: rng() > 0.45 ? 0 : 1 });
+    }
+  }
+
+  // Burst sparks / embers
+  const sparks = [];
+  {
+    const rng = mulberry32(42069);
+    for (let i = 0; i < 120; i++) {
+      const angle = rng() * TAU;
+      const speed = 140 + Math.pow(rng(), 0.75) * 760;
+      sparks.push({
+        angle,
+        speed,
+        size: 1.8 + rng() * 4.2,
+        lifeOffset: rng() * 0.14,
+        drift: (rng() - 0.5) * 0.6,
+        color: rng() < 0.5 ? '#00f2ff' : (rng() < 0.8 ? '#a855f7' : '#ff2f92'),
+        trail: 8 + rng() * 22
+      });
+    }
+  }
+
+  // Ambient floating dust motes (periodic)
+  const motes = [];
+  {
+    const rng = mulberry32(9911);
+    for (let i = 0; i < 55; i++) {
+      motes.push({
+        x: rng() * W,
+        y: rng() * H,
+        r: 1 + rng() * 2.5,
+        cycles: 1 + Math.floor(rng() * 2),
+        wobble: rng() * TAU,
+        alpha: 0.18 + rng() * 0.45,
+        color: rng() < 0.55 ? '#00e5ff' : (rng() < 0.82 ? '#b48bff' : '#ff4ea3')
+      });
+    }
+  }
+
+  // Precomputed grid data streaks
+  const railPulses = [];
+  {
+    const rng = mulberry32(1337);
+    for (let i = 0; i < 18; i++) {
+      railPulses.push({
+        lane: -7 + Math.floor(rng() * 15),
+        offset: rng(),
+        cycles: 2 + Math.floor(rng() * 2),
+        color: rng() < 0.6 ? '#00f0ff' : '#ff2f92',
+        len: 0.08 + rng() * 0.12
+      });
+    }
+  }
+
+  function roundedRectPath(c, x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    c.beginPath();
+    c.moveTo(x + rr, y);
+    c.lineTo(x + w - rr, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + rr);
+    c.lineTo(x + w, y + h - rr);
+    c.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    c.lineTo(x + rr, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - rr);
+    c.lineTo(x, y + rr);
+    c.quadraticCurveTo(x, y, x + rr, y);
+    c.closePath();
+  }
+
+  // Render clean background void + volumetric neon light
+  function drawBackground(p, energy, flash) {
+    ctx.fillStyle = '#04060d';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle animated aura centers
+    const breathe = 0.92 + Math.sin(p * TAU * 2) * 0.08;
+
+    const cyanR = (480 + energy * 420) * breathe;
+    const g1 = ctx.createRadialGradient(CX, CY - 90, 10, CX, CY - 90, cyanR);
+    g1.addColorStop(0, `rgba(0, 224, 255, ${0.06 + energy * 0.2})`);
+    g1.addColorStop(0.45, `rgba(0, 130, 255, ${0.03 + energy * 0.09})`);
+    g1.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, W, H);
+
+    const vioR = (620 + energy * 280) * breathe;
+    const g2 = ctx.createRadialGradient(CX - 140, CY + 220, 20, CX - 140, CY + 220, vioR);
+    g2.addColorStop(0, `rgba(139, 92, 246, ${0.04 + energy * 0.16})`);
+    g2.addColorStop(0.55, `rgba(76, 29, 149, ${0.02 + energy * 0.07})`);
+    g2.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, W, H);
+
+    const magR = 540 * breathe;
+    const g3 = ctx.createRadialGradient(CX + 210, CY - 260, 10, CX + 210, CY - 260, magR);
+    g3.addColorStop(0, `rgba(255, 42, 133, ${0.025 + energy * 0.12})`);
+    g3.addColorStop(0.6, `rgba(190, 24, 93, ${0.01 + energy * 0.04})`);
+    g3.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g3;
+    ctx.fillRect(0, 0, W, H);
+
+    if (flash > 0.005) {
+      ctx.fillStyle = `rgba(190, 248, 255, ${flash * 0.34})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  // Perspective cyber grid floor & faint ceiling reflection
+  function drawPerspectiveGrid(p, alpha) {
+    if (alpha <= 0.005) return;
+    ctx.save();
+
+    const horizonY = 1090;
+    const floorDepth = H - horizonY + 80;
+    const scroll = (p * 6) % 1;
+
+    // Horizon line glow
+    const hg = ctx.createLinearGradient(0, horizonY - 90, 0, horizonY + 130);
+    hg.addColorStop(0, 'rgba(0, 240, 255, 0)');
+    hg.addColorStop(0.5, `rgba(0, 225, 255, ${0.22 * alpha})`);
+    hg.addColorStop(1, 'rgba(139, 92, 246, 0)');
+    ctx.fillStyle = hg;
+    ctx.fillRect(0, horizonY - 90, W, 220);
+
+    // Subtle crisp horizon bar
+    const barG = ctx.createLinearGradient(0, horizonY, W, horizonY);
+    barG.addColorStop(0, 'rgba(0, 240, 255, 0)');
+    barG.addColorStop(0.25, `rgba(0, 240, 255, ${0.35 * alpha})`);
+    barG.addColorStop(0.5, `rgba(220, 252, 255, ${0.55 * alpha})`);
+    barG.addColorStop(0.75, `rgba(168, 85, 247, ${0.35 * alpha})`);
+    barG.addColorStop(1, 'rgba(168, 85, 247, 0)');
+    ctx.strokeStyle = barG;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, horizonY);
+    ctx.lineTo(W, horizonY);
+    ctx.stroke();
+
+    // Vertical converging rails (bottom floor)
+    const lanes = 16;
+    for (let i = -lanes; i <= lanes; i++) {
+      const topX = CX + i * 26;
+      const botX = CX + i * 230;
+      const centerWeight = 1 - Math.min(1, Math.abs(i) / (lanes * 0.95));
+      const lg = ctx.createLinearGradient(topX, horizonY, botX, H + 40);
+      lg.addColorStop(0, `rgba(0, 230, 255, ${0.02 * alpha})`);
+      lg.addColorStop(0.35, `rgba(0, 220, 255, ${(0.08 + centerWeight * 0.14) * alpha})`);
+      lg.addColorStop(1, `rgba(139, 92, 246, ${(0.22 + centerWeight * 0.2) * alpha})`);
+      ctx.strokeStyle = lg;
+      ctx.lineWidth = Math.abs(i) % 2 === 0 ? 1.8 : 1;
+      ctx.beginPath();
+      ctx.moveTo(topX, horizonY);
+      ctx.lineTo(botX, H + 40);
+      ctx.stroke();
+    }
+
+    // Horizontal perspective rungs (exponential spacing)
+    const rows = 14;
+    for (let i = 0; i < rows; i++) {
+      const z = (i + scroll) / rows;
+      const pz = Math.pow(z, 2.35);
+      const y = horizonY + pz * floorDepth;
+      const a = pz * 0.36 * alpha;
+      const rg = ctx.createLinearGradient(0, y, W, y);
+      rg.addColorStop(0, 'rgba(0, 220, 255, 0)');
+      rg.addColorStop(0.2, `rgba(0, 220, 255, ${a})`);
+      rg.addColorStop(0.5, `rgba(168, 85, 247, ${a * 1.15})`);
+      rg.addColorStop(0.8, `rgba(0, 220, 255, ${a})`);
+      rg.addColorStop(1, 'rgba(0, 220, 255, 0)');
+      ctx.strokeStyle = rg;
+      ctx.lineWidth = 1 + pz * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    // Data pulses zooming along perspective rails
+    ctx.globalCompositeOperation = 'lighter';
+    for (const rp of railPulses) {
+      const z0 = (p * rp.cycles + rp.offset) % 1;
+      const z1 = Math.min(1, z0 + rp.len);
+      const p0 = Math.pow(z0, 2.35);
+      const p1 = Math.pow(z1, 2.35);
+      const x0 = CX + rp.lane * lerp(26, 230, p0);
+      const y0 = horizonY + p0 * floorDepth;
+      const x1 = CX + rp.lane * lerp(26, 230, p1);
+      const y1 = horizonY + p1 * floorDepth;
+      ctx.strokeStyle = rp.color;
+      ctx.globalAlpha = Math.sin(z0 * Math.PI) * 0.85 * alpha;
+      ctx.lineWidth = 2 + p1 * 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+
+    // Faint upper ceiling tech grid for depth
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 0.24 * alpha;
+    for (let i = -8; i <= 8; i++) {
+      ctx.strokeStyle = 'rgba(0, 210, 255, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(CX + i * 28, 340);
+      ctx.lineTo(CX + i * 195, -40);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 6; i++) {
+      const z = (i + scroll) / 6;
+      const pz = Math.pow(z, 2.1);
+      const y = 340 - pz * 380;
+      ctx.strokeStyle = `rgba(139, 92, 246, ${pz * 0.3})`;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // Scrolling AI/vibe-coding streams in depth layers
+  function drawCodeStreams(p, alpha, centerFade) {
+    if (alpha <= 0.005) return;
+    ctx.save();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+
+    for (const col of codeStreams) {
+      const fontSize = Math.round(13 + col.depth * 10);
+      ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+
+      // Dim columns near hero center during climax for maximum title legibility
+      const distX = Math.abs(col.x - CX) / (W * 0.5);
+      const maskX = lerp(1 - centerFade * 0.88, 1, Math.pow(distX, 1.4));
+
+      for (const item of col.items) {
+        const yy = ((item.yFrac + p * col.speedCycles + col.offset) % 1) * (H + 220) - 110;
+        const edgeFade = Math.sin(clamp((yy + 60) / (H + 120), 0, 1) * Math.PI);
+        const distY = Math.abs(yy - 950) / 360;
+        const maskY = distY < 1 ? lerp(1 - centerFade * 0.85, 1, distY) : 1;
+
+        const a = alpha * col.depth * edgeFade * Math.max(maskX, maskY * 0.35) * (item.bright ? 0.65 : 0.3);
+        if (a < 0.02) continue;
+
+        ctx.fillStyle = item.bright
+          ? (col.tint === 0 ? `rgba(130, 248, 255, ${a})` : `rgba(255, 130, 200, ${a})`)
+          : (col.tint === 0 ? `rgba(0, 195, 255, ${a})` : `rgba(148, 120, 255, ${a})`);
+        ctx.fillText(item.text, col.x, yy);
+      }
+    }
+    ctx.restore();
+  }
+
+  // 3D neural synapse orb that compresses before the climax drop
+  function drawNeuralOrb(p, radius, alpha, rotSpeed, pulseStrength, explode) {
+    if (alpha <= 0.005) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    const centerY = 930;
+    const ay = p * TAU * rotSpeed;
+    const ax = 0.45 + Math.sin(p * TAU) * 0.32;
+    const cosY = Math.cos(ay), sinY = Math.sin(ay);
+    const cosX = Math.cos(ax), sinX = Math.sin(ax);
+    const fov = 920;
+
+    const proj = nodes.map(n => {
+      const expand = 1 + explode * (1.25 + Math.sin(n.phase * 3) * 0.35);
+      const x0 = n.x * radius * expand;
+      const y0 = n.y * radius * expand;
+      const z0 = n.z * radius * expand;
+
+      const x1 = x0 * cosY - z0 * sinY;
+      const z1 = x0 * sinY + z0 * cosY;
+      const y2 = y0 * cosX - z1 * sinX;
+      const z2 = y0 * sinX + z1 * cosX;
+
+      const scale = fov / (fov + z2 + 320);
+      return {
+        x: CX + x1 * scale,
+        y: centerY + y2 * scale,
+        z: z2,
+        scale,
+        node: n
+      };
+    });
+
+    // Connections & traveling synapse packets
+    for (const e of edges) {
+      const a = proj[e.a];
+      const b = proj[e.b];
+      const avgDepth = clamp(1 - (a.z + b.z) / (radius * 2.8 + 400), 0.15, 1);
+
+      ctx.strokeStyle = e.phase > 0.5 ? '#00e5ff' : '#8b5cf6';
+      ctx.globalAlpha = alpha * avgDepth * (0.28 + pulseStrength * 0.25);
+      ctx.lineWidth = 1.2 + avgDepth * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+
+      if (pulseStrength > 0.05) {
+        const t = (p * e.speed * 3.5 + e.phase) % 1;
+        const px = lerp(a.x, b.x, t);
+        const py = lerp(a.y, b.y, t);
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = alpha * avgDepth * pulseStrength * Math.sin(t * Math.PI) * 0.9;
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2 + avgDepth * 2, 0, TAU);
+        ctx.fill();
+      }
+    }
+
+    // Nodes sorted back-to-front
+    const sorted = proj.slice().sort((u, v) => v.z - u.z);
+    for (const pt of sorted) {
+      const depth = clamp(0.25 + (1 - pt.z / (radius + 200)) * 0.75, 0.2, 1.1);
+      const r = pt.node.size * pt.scale * (1 + pulseStrength * 0.35);
+
+      const ng = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, r * 4.2);
+      ng.addColorStop(0, pt.node.hue);
+      ng.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = alpha * depth * 0.7;
+      ctx.fillStyle = ng;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, r * 4.2, 0, TAU);
+      ctx.fill();
+
+      ctx.globalAlpha = alpha * depth;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, r, 0, TAU);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  // Geometric tech orbital rings framing the core / hero
+  function drawTechRings(p, alpha, scale, energy) {
+    if (alpha <= 0.005) return;
+    ctx.save();
+    ctx.translate(CX, 955);
+    ctx.scale(scale, scale);
+
+    // Outer dashed ring
+    ctx.save();
+    ctx.rotate(p * TAU * 0.5);
+    ctx.strokeStyle = `rgba(0, 240, 255, ${0.28 * alpha})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([28, 22, 6, 22]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 440, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+
+    // Counter-rotating segmented violet ring
+    ctx.save();
+    ctx.rotate(-p * TAU * 0.75 + 0.8);
+    ctx.strokeStyle = `rgba(168, 85, 247, ${0.34 * alpha})`;
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 4; i++) {
+      const a0 = i * Math.PI * 0.5 + 0.14;
+      const a1 = a0 + 0.82;
+      ctx.beginPath();
+      ctx.arc(0, 0, 472, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Hot magenta accent arcs
+    ctx.save();
+    ctx.rotate(p * TAU * 1.2);
+    ctx.strokeStyle = `rgba(255, 42, 133, ${(0.22 + energy * 0.25) * alpha})`;
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 2; i++) {
+      const a0 = i * Math.PI + 0.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 412, a0, a0 + 0.52);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Degree tick marks
+    ctx.strokeStyle = `rgba(210, 248, 255, ${0.2 * alpha})`;
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * TAU;
+      const major = i % 6 === 0;
+      const r0 = major ? 492 : 498;
+      const r1 = 508;
+      ctx.lineWidth = major ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+      ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // Expanding shockwave rings
+  function drawShockwaves(p) {
+    const waves = [
+      { start: 0.495, dur: 0.22, maxR: 980, color: '#00f2ff', w: 10 },
+      { start: 0.505, dur: 0.26, maxR: 1120, color: '#a855f7', w: 6 },
+      { start: 0.52,  dur: 0.2,  maxR: 840, color: '#ff2f92', w: 4 },
+      { start: 0.16,  dur: 0.18, maxR: 620, color: '#00f2ff', w: 3 }
+    ];
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const wv of waves) {
+      const t = seg(p, wv.start, wv.start + wv.dur);
+      if (t <= 0 || t >= 1) continue;
+      const e = easeOutCubic(t);
+      const r = e * wv.maxR;
+      const a = Math.pow(1 - t, 1.8) * 0.85;
+      ctx.strokeStyle = wv.color;
+      ctx.globalAlpha = a;
+      ctx.lineWidth = wv.w * (1 - t * 0.7);
+      ctx.beginPath();
+      ctx.arc(CX, 920, r, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Radial particle burst at the climax drop
+  function drawBurstSparks(p) {
+    const t = seg(p, 0.49, 0.86);
+    if (t <= 0 || t >= 1) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const sp of sparks) {
+      const lt = seg(t, sp.lifeOffset, 1);
+      if (lt <= 0 || lt >= 1) continue;
+      const e = easeOutExpo(lt);
+      const dist = e * sp.speed;
+      const ang = sp.angle + sp.drift * lt;
+      const x = CX + Math.cos(ang) * dist;
+      const y = 920 + Math.sin(ang) * dist;
+      const tx = CX + Math.cos(ang) * Math.max(0, dist - sp.trail * (1 - lt * 0.5) * 2.2);
+      const ty = 920 + Math.sin(ang) * Math.max(0, dist - sp.trail * (1 - lt * 0.5) * 2.2);
+
+      ctx.strokeStyle = sp.color;
+      ctx.globalAlpha = Math.pow(1 - lt, 1.6) * 0.95;
+      ctx.lineWidth = sp.size * (1 - lt * 0.5);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Ambient floating neon dust
+  function drawMotes(p, alpha) {
+    if (alpha <= 0.005) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const m of motes) {
+      const y = (m.y - p * m.cycles * H + H * 4) % H;
+      const x = m.x + Math.sin(p * TAU * 2 + m.wobble) * 28;
+      ctx.fillStyle = m.color;
+      ctx.globalAlpha = m.alpha * alpha;
+      ctx.beginPath();
+      ctx.arc(x, y, m.r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Draw bespoke «СЯМЫЧ» wordmark into an offscreen buffer
+  function renderWordmarkBuffer(targetCtx, fillMode, scale, outlineProgress, sheenPos, letterStaggerT) {
+    const bw = W;
+    const bh = 460;
+    targetCtx.clearRect(0, 0, bw, bh);
+
+    const baseScale = 1.88 * scale;
+    const wordW = totalWordWidth * baseScale;
+    const wordH = 100 * baseScale;
+    const startX = (bw - wordW) * 0.5;
+    const startY = (bh - wordH) * 0.5;
+
+    targetCtx.save();
+    targetCtx.translate(startX, startY);
+    targetCtx.scale(baseScale, baseScale);
+
+    for (let i = 0; i < GLYPHS.length; i++) {
+      const g = GLYPHS[i];
+      const stagger = clamp((letterStaggerT - i * 0.07) / 0.65, 0, 1);
+      if (stagger <= 0 && outlineProgress <= 0) continue;
+
+      const offsetY = (1 - easeOutBack(stagger)) * 18;
+      targetCtx.save();
+      targetCtx.translate(g.x, offsetY);
+
+      if (fillMode === 'main') {
+        // Outline vector trace before solid lock
+        if (outlineProgress > 0 && outlineProgress < 1) {
+          targetCtx.strokeStyle = i % 2 === 0 ? 'rgba(0, 242, 255, 0.95)' : 'rgba(255, 47, 146, 0.95)';
+          targetCtx.lineWidth = 2.6;
+          targetCtx.setLineDash([420]);
+          targetCtx.lineDashOffset = (1 - outlineProgress) * 420;
+          targetCtx.stroke(g.path);
+          targetCtx.setLineDash([]);
+        }
+
+        if (stagger > 0.01) {
+          // Soft dark backing for crisp figure-ground contrast
+          targetCtx.save();
+          targetCtx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+          targetCtx.shadowBlur = 18;
+          targetCtx.shadowOffsetY = 8;
+          targetCtx.globalAlpha = clamp(stagger * 1.4, 0, 1);
+
+          // Metallic crisp white-to-ice-cyan gradient
+          const grad = targetCtx.createLinearGradient(0, 0, 0, 100);
+          grad.addColorStop(0, '#ffffff');
+          grad.addColorStop(0.48, '#f0fbff');
+          grad.addColorStop(0.75, '#c7f2ff');
+          grad.addColorStop(1, '#9be0ff');
+          targetCtx.fillStyle = grad;
+          targetCtx.fill(g.path, 'evenodd');
+          targetCtx.restore();
+
+          // Crisp inner rim highlight
+          targetCtx.save();
+          targetCtx.globalAlpha = clamp(stagger * 0.9, 0, 0.9);
+          targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+          targetCtx.lineWidth = 0.95;
+          targetCtx.stroke(g.path);
+          targetCtx.restore();
+        }
+      } else if (fillMode === 'cyan') {
+        targetCtx.fillStyle = '#00f2ff';
+        targetCtx.fill(g.path, 'evenodd');
+      } else if (fillMode === 'magenta') {
+        targetCtx.fillStyle = '#ff2a85';
+        targetCtx.fill(g.path, 'evenodd');
+      }
+
+      targetCtx.restore();
+    }
+
+    targetCtx.restore();
+
+    // Specular light sheen sweep clipped to wordmark silhouette
+    if (fillMode === 'main' && sheenPos > -0.35 && sheenPos < 1.35) {
+      mctx.clearRect(0, 0, bw, bh);
+      mctx.globalCompositeOperation = 'source-over';
+      mctx.drawImage(titleBuf, 0, 0);
+      mctx.globalCompositeOperation = 'source-in';
+
+      const sx = lerp(-240, bw + 240, sheenPos);
+      const sg = mctx.createLinearGradient(sx - 130, 0, sx + 130, bh);
+      sg.addColorStop(0, 'rgba(255,255,255,0)');
+      sg.addColorStop(0.42, 'rgba(180,250,255,0.18)');
+      sg.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+      sg.addColorStop(0.58, 'rgba(180,250,255,0.22)');
+      sg.addColorStop(1, 'rgba(255,255,255,0)');
+      mctx.fillStyle = sg;
+      mctx.fillRect(0, 0, bw, bh);
+      mctx.globalCompositeOperation = 'source-over';
+
+      targetCtx.save();
+      targetCtx.globalCompositeOperation = 'lighter';
+      targetCtx.drawImage(maskBuf, 0, 0);
+      targetCtx.restore();
+    }
+  }
+
+  // Draw «СЯМЫЧ» with controlled cinema-grade RGB split & slice glitch
+  function drawHeroTitle(p, glitchAmp) {
+    // Outline traces in right before impact (0.43 -> 0.51)
+    const outlineP = seg(p, 0.43, 0.51);
+    // Solid letters slam in (0.495 -> 0.61)
+    const enterT = seg(p, 0.495, 0.61);
+    // Exit dissolve (0.91 -> 0.965)
+    const exitT = seg(p, 0.91, 0.965);
+
+    if (outlineP <= 0 && enterT <= 0) return;
+    if (exitT >= 1) return;
+
+    const slamScale = enterT > 0
+      ? lerp(1.18, 1.0, easeOutBack(enterT))
+      : lerp(0.92, 1.0, easeOutCubic(outlineP));
+    const exitScale = lerp(1, 0.86, easeInCubic(exitT));
+    const alpha = (enterT > 0 ? 1 : easeOutCubic(outlineP) * 0.95) * (1 - easeInCubic(exitT));
+
+    // Two crisp diagonal specular sweeps across the wordmark
+    let sheenPos = -1;
+    if (p >= 0.55 && p <= 0.69) sheenPos = seg(p, 0.55, 0.69);
+    else if (p >= 0.76 && p <= 0.89) sheenPos = seg(p, 0.76, 0.89);
+
+    const drawY = 900 - 230;
+    const sc = slamScale * exitScale;
+
+    renderWordmarkBuffer(tctx, 'main', sc, outlineP, sheenPos, enterT);
+
+    // Subtle neon outer halo behind «СЯМЫЧ»
+    ctx.save();
+    ctx.globalAlpha = alpha * (0.48 + Math.sin(p * TAU * 4) * 0.08);
+    ctx.globalCompositeOperation = 'lighter';
+    const halo = ctx.createRadialGradient(CX, 900, 30, CX, 900, 520);
+    halo.addColorStop(0, 'rgba(0, 232, 255, 0.42)');
+    halo.addColorStop(0.55, 'rgba(139, 92, 246, 0.18)');
+    halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 620, W, 560);
+    ctx.restore();
+
+    // Chromatic split ghost layers when glitching or slamming
+    const rgbShift = glitchAmp * 26 + (exitT > 0 ? exitT * 34 : 0);
+    if (rgbShift > 0.8 && enterT > 0.05) {
+      renderWordmarkBuffer(rctx, 'cyan', sc, 0, -1, enterT);
+      renderWordmarkBuffer(bctx, 'magenta', sc, 0, -1, enterT);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = clamp(alpha * (0.42 + glitchAmp * 0.35), 0, 0.78);
+      ctx.drawImage(titleR, -rgbShift, drawY + Math.sin(p * 190) * glitchAmp * 4);
+      ctx.drawImage(titleB, rgbShift, drawY - Math.cos(p * 170) * glitchAmp * 4);
+      ctx.restore();
+    }
+
+    // Main sharp wordmark with optional horizontal glitch slicing
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (glitchAmp > 0.14 || exitT > 0.15) {
+      const slices = 16;
+      const sliceH = Math.ceil(460 / slices);
+      const tick = Math.floor(p * 60);
+      const power = glitchAmp * 44 + exitT * 75;
+      for (let i = 0; i < slices; i++) {
+        const rnd = hash1(tick * 31.7 + i * 13.3);
+        const dx = rnd > 0.62 ? (hash1(tick * 11.1 + i * 5.9) - 0.5) * power * 2 : 0;
+        const sy = i * sliceH;
+        const sh = Math.min(sliceH, 460 - sy);
+        ctx.drawImage(titleBuf, 0, sy, W, sh, dx, drawY + sy, W, sh);
+      }
+    } else {
+      ctx.drawImage(titleBuf, 0, drawY);
+    }
+    ctx.restore();
+  }
+
+  // Draw glowing cyber divider + «AI Native» subtitle
+  function drawSubtitle(p, glitchAmp) {
+    const enterT = seg(p, 0.54, 0.66);
+    const exitT = seg(p, 0.905, 0.955);
+    if (enterT <= 0 || exitT >= 1) return;
+
+    const e = easeOutExpo(enterT);
+    const a = easeOutCubic(enterT) * (1 - easeInCubic(exitT));
+
+    ctx.save();
+    ctx.globalAlpha = a;
+
+    // Animated expanding divider line
+    const lineY = 1044;
+    const halfW = e * 290 * (1 - exitT * 0.5);
+    const lg = ctx.createLinearGradient(CX - halfW, lineY, CX + halfW, lineY);
+    lg.addColorStop(0, 'rgba(0, 240, 255, 0)');
+    lg.addColorStop(0.25, '#00f2ff');
+    lg.addColorStop(0.5, '#ffffff');
+    lg.addColorStop(0.75, '#a855f7');
+    lg.addColorStop(1, 'rgba(255, 42, 133, 0)');
+    ctx.strokeStyle = lg;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(CX - halfW, lineY);
+    ctx.lineTo(CX + halfW, lineY);
+    ctx.stroke();
+
+    // Small glowing center diamond on divider
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = '#00f2ff';
+    ctx.shadowBlur = 16;
+    ctx.translate(CX, lineY);
+    ctx.rotate(Math.PI * 0.25);
+    ctx.fillRect(-5, -5, 10, 10);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.shadowBlur = 0;
+
+    // Sleek dark translucent pill plate behind «AI Native» for 100% readability
+    const subY = 1126 + (1 - e) * 26;
+    const pillW = lerp(340, 490, e);
+    const pillH = 88;
+    const px = CX - pillW * 0.5;
+    const py = subY - pillH * 0.5;
+
+    roundedRectPath(ctx, px, py, pillW, pillH, 16);
+    ctx.fillStyle = 'rgba(6, 12, 26, 0.72)';
+    ctx.fill();
+
+    const borderG = ctx.createLinearGradient(px, py, px + pillW, py + pillH);
+    borderG.addColorStop(0, 'rgba(0, 242, 255, 0.75)');
+    borderG.addColorStop(0.5, 'rgba(139, 92, 246, 0.55)');
+    borderG.addColorStop(1, 'rgba(255, 47, 146, 0.75)');
+    ctx.strokeStyle = borderG;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // Clean wide-tracked «AI Native» typography
+    const text = 'AI Native';
+    const tracking = lerp(24, 11, e);
+    ctx.font = '700 54px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+
+    // Measure with manual tracking
+    let totalW = 0;
+    const widths = [];
+    for (let i = 0; i < text.length; i++) {
+      const cw = ctx.measureText(text[i]).width;
+      widths.push(cw);
+      totalW += cw + (i < text.length - 1 ? tracking : 0);
+    }
+
+    const txStart = CX - totalW * 0.5;
+    const tg = ctx.createLinearGradient(txStart, subY, txStart + totalW, subY);
+    tg.addColorStop(0, '#5ef6ff');
+    tg.addColorStop(0.45, '#e7fbff');
+    tg.addColorStop(1, '#c084fc');
+
+    const drawTracked = (ox, oy, color) => {
+      ctx.fillStyle = color;
+      let cursor = txStart + ox;
+      for (let i = 0; i < text.length; i++) {
+        ctx.fillText(text[i], cursor + widths[i] * 0.5, subY + oy);
+        cursor += widths[i] + tracking;
+      }
+    };
+
+    if (glitchAmp > 0.2) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = a * 0.55;
+      drawTracked(-glitchAmp * 10, 0, '#00f2ff');
+      drawTracked(glitchAmp * 10, 0, '#ff2a85');
+      ctx.restore();
+    }
+
+    ctx.shadowColor = 'rgba(0, 224, 255, 0.5)';
+    ctx.shadowBlur = 22;
+    drawTracked(0, 0, tg);
+    ctx.shadowBlur = 0;
+
+    // Minimal top channel eyebrow tag above wordmark
+    const eyeT = seg(p, 0.57, 0.68);
+    if (eyeT > 0) {
+      const eyeY = 742;
+      ctx.globalAlpha = a * easeOutCubic(eyeT) * 0.85;
+      ctx.font = '600 22px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      ctx.fillStyle = 'rgba(130, 248, 255, 0.92)';
+      ctx.fillText('NEURAL • CODE • VIBE', CX, eyeY);
+    }
+
+    ctx.restore();
+  }
+
+  // Opening ignition beam & core spark (matches seamlessly at p = 0 and p = 1)
+  function drawIgnitionCore(p) {
+    const bootGlow = Math.sin(seg(p, 0.0, 0.19) * Math.PI);
+    const charge = seg(p, 0.22, 0.49);
+    const loopDot = 1 - seg(p, 0.0, 0.06) + seg(p, 0.95, 1.0);
+    const endCollapse = Math.sin(seg(p, 0.92, 1.0) * Math.PI);
+
+    const cy = 920;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Subtle looping anchor dot so p=0 and p=1 feel alive and identical
+    if (loopDot > 0.01) {
+      const dr = 14 + Math.sin(p * TAU * 4) * 2;
+      const dg = ctx.createRadialGradient(CX, cy, 0, CX, cy, dr * 5);
+      dg.addColorStop(0, `rgba(220, 252, 255, ${0.75 * loopDot})`);
+      dg.addColorStop(0.25, `rgba(0, 232, 255, ${0.38 * loopDot})`);
+      dg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = dg;
+      ctx.beginPath();
+      ctx.arc(CX, cy, dr * 5, 0, TAU);
+      ctx.fill();
+    }
+
+    // Horizontal laser line ignition
+    const lineStrength = Math.max(bootGlow * 0.9, Math.pow(charge, 3) * 1.1, endCollapse * 0.85);
+    if (lineStrength > 0.01) {
+      const halfSpan = Math.max(
+        easeOutExpo(seg(p, 0.01, 0.12)) * 540 * (1 - seg(p, 0.14, 0.21)),
+        easeInCubic(charge) * 540,
+        endCollapse * 500
+      );
+      if (halfSpan > 4) {
+        const lg = ctx.createLinearGradient(CX - halfSpan, cy, CX + halfSpan, cy);
+        lg.addColorStop(0, 'rgba(0, 240, 255, 0)');
+        lg.addColorStop(0.5, `rgba(255, 255, 255, ${lineStrength})`);
+        lg.addColorStop(1, 'rgba(255, 42, 133, 0)');
+        ctx.strokeStyle = lg;
+        ctx.lineWidth = 3 + charge * 7;
+        ctx.beginPath();
+        ctx.moveTo(CX - halfSpan, cy);
+        ctx.lineTo(CX + halfSpan, cy);
+        ctx.stroke();
+      }
+    }
+
+    // Pre-drop energy core compression
+    if (charge > 0) {
+      const r = lerp(18, 120, Math.pow(charge, 2.2)) * (1 + Math.sin(p * 120) * 0.08 * charge);
+      const cg = ctx.createRadialGradient(CX, cy, 0, CX, cy, r * 2.4);
+      cg.addColorStop(0, `rgba(255, 255, 255, ${charge * 0.95})`);
+      cg.addColorStop(0.28, `rgba(0, 242, 255, ${charge * 0.7})`);
+      cg.addColorStop(0.6, `rgba(168, 85, 247, ${charge * 0.28})`);
+      cg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(CX, cy, r * 2.4, 0, TAU);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  // Minimal broadcast HUD frame & progress timeline
+  function drawHUD(p, alpha) {
+    if (alpha <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    const m = 64;
+    const len = 46;
+    ctx.strokeStyle = 'rgba(0, 240, 255, 0.5)';
+    ctx.lineWidth = 2.5;
+
+    // Corner brackets
+    const corners = [
+      [m, m, 1, 1],
+      [W - m, m, -1, 1],
+      [m, H - m, 1, -1],
+      [W - m, H - m, -1, -1]
+    ];
+    for (const [x, y, sx, sy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(x + sx * len, y);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x, y + sy * len);
+      ctx.stroke();
+    }
+
+    // Top telemetry line
+    ctx.font = '600 20px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(180, 244, 255, 0.7)';
+    ctx.textAlign = 'left';
+    ctx.fillText('AI.NATIVE // CH-01', m + 22, m + 36);
+
+    // Animated status dot
+    const pulse = 0.5 + 0.5 * Math.sin(p * TAU * 5);
+    ctx.fillStyle = `rgba(255, 47, 146, ${0.55 + pulse * 0.45})`;
+    ctx.beginPath();
+    ctx.arc(W - m - 118, m + 36, 6, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 195, 224, 0.8)';
+    ctx.textAlign = 'right';
+    ctx.fillText('ONLINE', W - m - 22, m + 36);
+
+    // Bottom 5.0s loop progress bar & timer
+    const barX = m + 22;
+    const barW = W - (m + 22) * 2;
+    const barY = H - m - 42;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fillRect(barX, barY, barW, 4);
+
+    const pg = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+    pg.addColorStop(0, '#00f2ff');
+    pg.addColorStop(0.55, '#a855f7');
+    pg.addColorStop(1, '#ff2f92');
+    ctx.fillStyle = pg;
+    ctx.fillRect(barX, barY, barW * p, 4);
+
+    const secs = (p * 5).toFixed(2).padStart(5, '0');
+    ctx.font = '600 19px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    ctx.fillStyle = 'rgba(165, 228, 255, 0.65)';
+    ctx.textAlign = 'left';
+    ctx.fillText(`00:${secs} / 00:05.00`, barX, barY - 22);
+    ctx.textAlign = 'right';
+    ctx.fillText('9:16 • 60FPS', barX + barW, barY - 22);
+
+    ctx.restore();
+  }
+
+  // Subtle horizontal glitch interference lines during spikes
+  function drawGlitchBars(p, intensity) {
+    if (intensity <= 0.08) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const tick = Math.floor(p * 60);
+    const count = Math.floor(3 + intensity * 7);
+    for (let i = 0; i < count; i++) {
+      const y = hash1(tick * 17.3 + i * 9.1) * H;
+      const h = 2 + hash1(tick * 5.1 + i * 21.7) * (10 + intensity * 18);
+      const x = hash1(tick * 3.7 + i * 4.3) * W * 0.4;
+      const w = W * (0.35 + hash1(tick * 11.9 + i * 2.1) * 0.65);
+      const c = i % 3 === 0 ? '0, 242, 255' : (i % 3 === 1 ? '255, 42, 133' : '168, 85, 247');
+      ctx.fillStyle = `rgba(${c}, ${0.14 + intensity * 0.2})`;
+      ctx.fillRect(x, y, w, h);
+    }
+    ctx.restore();
+  }
+
+  // Subtle CRT scanlines + film grain + soft vignette
+  function drawFinishing(p) {
+    // Scanlines
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.11)';
+    for (let y = 0; y < H; y += 6) {
+      ctx.fillRect(0, y, W, 2);
+    }
+
+    // Animated tiled film grain
+    const ox = Math.floor((p * 97) % grainSize);
+    const oy = Math.floor((p * 173) % grainSize);
+    ctx.globalAlpha = 0.045;
+    for (let x = -ox; x < W; x += grainSize) {
+      for (let y = -oy; y < H; y += grainSize) {
+        ctx.drawImage(grainCanvas, x, y);
+      }
+    }
+
+    // Vignette
+    ctx.globalAlpha = 1;
+    const vg = ctx.createRadialGradient(CX, CY, W * 0.34, CX, CY, H * 0.64);
+    vg.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vg.addColorStop(0.75, 'rgba(2, 4, 10, 0.28)');
+    vg.addColorStop(1, 'rgba(1, 2, 6, 0.78)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // Pure deterministic frame renderer for seamless 5.0s loop
+  function render(now) {
+    const p = (now % DURATION) / DURATION;
+
+    // Choreographed intensity curves
+    const gridAlpha =
+      easeOutCubic(seg(p, 0.02, 0.18)) * (1 - easeInCubic(seg(p, 0.91, 0.99)));
+
+    const codeAlpha =
+      easeOutCubic(seg(p, 0.06, 0.22)) * (1 - easeInCubic(seg(p, 0.9, 0.98)));
+
+    const orbIn = easeOutCubic(seg(p, 0.11, 0.28));
+    const orbCompress = easeInOutQuart(seg(p, 0.37, 0.495));
+    const orbExplode = easeOutExpo(seg(p, 0.495, 0.72));
+    const orbOut = easeInCubic(seg(p, 0.87, 0.96));
+    const orbRadius = lerp(lerp(180, 295, orbIn), 145, orbCompress) * (1 + orbExplode * 0.35);
+    const orbAlpha = orbIn * (1 - orbOut) * lerp(0.95, 0.26, orbExplode);
+
+    const climaxPresence =
+      easeOutCubic(seg(p, 0.48, 0.56)) * (1 - easeInCubic(seg(p, 0.9, 0.97)));
+
+    const energy = clamp(
+      easeOutCubic(seg(p, 0.08, 0.48)) * 0.7 +
+      climaxPresence * 0.45 +
+      Math.sin(seg(p, 0.49, 0.62) * Math.PI) * 0.5,
+      0,
+      1
+    );
+
+    // Punchy impact flash at the drop (t ≈ 2.48s)
+    const flash =
+      Math.pow(1 - seg(p, 0.495, 0.61), 2.6) * (p >= 0.495 && p <= 0.61 ? 1 : 0);
+
+    // Controlled glitch spikes
+    const dropGlitch = (p >= 0.46 && p <= 0.55) ? Math.sin(seg(p, 0.46, 0.55) * Math.PI) : 0;
+    const micro1 = (p >= 0.645 && p <= 0.675) ? Math.sin(seg(p, 0.645, 0.675) * Math.PI) * 0.52 : 0;
+    const micro2 = (p >= 0.79 && p <= 0.818) ? Math.sin(seg(p, 0.79, 0.818) * Math.PI) * 0.42 : 0;
+    const exitGlitch = (p >= 0.91 && p <= 0.97) ? Math.sin(seg(p, 0.91, 0.97) * Math.PI) * 0.95 : 0;
+    const glitchAmp = Math.max(dropGlitch, micro1, micro2, exitGlitch);
+
+    // Subtle camera punch shake on climax drop
+    const shakePow = dropGlitch * 14 + exitGlitch * 6;
+    const sx = shakePow > 0.2 ? (hash1(Math.floor(p * 120) * 19.3) - 0.5) * shakePow * 2 : 0;
+    const sy = shakePow > 0.2 ? (hash1(Math.floor(p * 120) * 7.1) - 0.5) * shakePow * 2 : 0;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+
+    // 1. Deep void & atmospheric volumetric lights
+    drawBackground(p, energy, flash);
+
+    // 2. Perspective floor/ceiling cyber grid
+    drawPerspectiveGrid(p, gridAlpha);
+
+    // 3. Depth-layered vibe-coding code streams
+    drawCodeStreams(p, codeAlpha, climaxPresence);
+
+    // 4. Floating neon particles
+    drawMotes(p, 0.35 + energy * 0.65);
+
+    // 5. Outer orbital tech rings
+    const ringScale = lerp(0.55, 1.0, easeOutCubic(seg(p, 0.14, 0.52))) * lerp(1, 0.82, easeInCubic(seg(p, 0.9, 0.98)));
+    const ringAlpha = easeOutCubic(seg(p, 0.14, 0.32)) * (1 - easeInCubic(seg(p, 0.91, 0.98))) * lerp(0.65, 0.95, climaxPresence);
+    drawTechRings(p, ringAlpha, ringScale, energy);
+
+    // 6. 3D procedural neural network sphere
+    drawNeuralOrb(
+      p,
+      orbRadius,
+      orbAlpha,
+      1.1 + orbCompress * 1.4,
+      0.35 + orbCompress * 0.65,
+      orbExplode
+    );
+
+    // 7. Shockwaves & burst embers on drop
+    drawShockwaves(p);
+    drawBurstSparks(p);
+
+    // 8. Ignition laser & energy core (anchors loop seam)
+    drawIgnitionCore(p);
+
+    // 9. Hero wordmark «СЯМЫЧ» + «AI Native»
+    drawHeroTitle(p, glitchAmp);
+    drawSubtitle(p, glitchAmp);
+
+    // 10. Glitch scan bars
+    drawGlitchBars(p, glitchAmp);
+
+    ctx.restore();
+
+    // 11. Minimal broadcast HUD frame & 5.0s progress bar
+    const hudAlpha = easeOutCubic(seg(p, 0.04, 0.18)) * (1 - easeInCubic(seg(p, 0.95, 1.0)) * 0.65);
+    drawHUD(p, hudAlpha);
+
+    // 12. Scanlines, grain, vignette
+    drawFinishing(p);
+
+    requestAnimationFrame(render);
+  }
+
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

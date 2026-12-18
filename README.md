@@ -11,7 +11,7 @@
 Из этого репозитория, расположенного в папке `life`, выполните:
 
 ```sh
-python3 -B scripts/update_results.py
+python3 -B scripts/update_results.py --exclude-model nanogpt:qwen/qwen3.8-27b
 git status --short
 git diff -- index.html index.md data/results.json
 ```
@@ -23,6 +23,8 @@ git add index.html index.md data/results.json works/
 git commit -m "Обновить результаты бенчмарка"
 git push --atomic origin main main:gh-pages
 ```
+
+Команда воспроизводит выпуск с Helium и Hydrogen. Отдельный локальный прогон Qwen через NanoGPT в этот выпуск не входит. У Hydrogen в рейтинге показан повторный прогон через Antigravity High. Первый результат OpenRouter и ссылки на его работы доступны в карточке и в поле `previous_run` в JSON.
 
 Основная серия имеет приоритет, если модель встречается в нескольких наборах. Расчёт выполняет та же функция `compute()`, что и в терминальном бенчмарке. В общей таблице эталон эффективности для всех моделей — Claude Opus 5.5. Для отдельной дуэли сохраняется и исходный балл относительно её собственного эталона.
 

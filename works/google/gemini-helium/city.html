@@ -1,0 +1,2226 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEO-KOWLOON // 2099</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #04070f;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: #d9f3ff;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #scene-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+    #scene-canvas:active { cursor: grabbing; }
+    .vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0) 56%, rgba(2, 4, 10, 0.52) 100%),
+        linear-gradient(to bottom, rgba(2, 5, 12, 0.34) 0%, rgba(0, 0, 0, 0) 14%, rgba(0, 0, 0, 0) 84%, rgba(2, 4, 10, 0.42) 100%);
+    }
+    .hud {
+      position: fixed;
+      pointer-events: none;
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      opacity: 0.58;
+      text-shadow: 0 0 12px rgba(0, 230, 255, 0.45);
+      transition: opacity 0.3s ease;
+    }
+    .hud-tl {
+      top: 20px;
+      left: 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .hud-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ff2e88;
+      box-shadow: 0 0 8px #ff2e88;
+      animation: pulseDot 2.2s ease-in-out infinite;
+    }
+    .hud-br {
+      right: 24px;
+      bottom: 18px;
+      color: #a9d9ef;
+      opacity: 0.42;
+      font-size: 10px;
+    }
+    .hud-bl {
+      left: 24px;
+      bottom: 18px;
+      font-size: 10px;
+      color: #8bbad4;
+      opacity: 0.48;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.8); }
+    }
+    #fallback {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: #04070f;
+      color: #9ed9f5;
+      font-size: 14px;
+      letter-spacing: 0.08em;
+      text-align: center;
+      padding: 24px;
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="scene-canvas"></canvas>
+  <div class="vignette"></div>
+  <div class="hud hud-tl"><span class="hud-dot"></span><span>NEO-KOWLOON // SECTOR 09</span></div>
+  <div class="hud hud-bl" id="hud-status">ORBIT AUTO · 03:41</div>
+  <div class="hud hud-br">DRAG · SCROLL · SPACE · R</div>
+  <div id="fallback">WebGL не доступен в этом браузере.</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // -------------------------------------------------------------------------
+    // Core Configuration
+    // -------------------------------------------------------------------------
+    const FOG_COLOR_HEX = 0x060b18;
+    const FOG_DENSITY = 0.0078;
+    const R_INNER_CURB = 41.2;
+    const R_OUTER_CURB = 70.8;
+    const R_PATH = 56.0;
+
+    // -------------------------------------------------------------------------
+    // Renderer & Scene
+    // -------------------------------------------------------------------------
+    const canvas = document.getElementById('scene-canvas');
+    const fallbackEl = document.getElementById('fallback');
+    const hudStatusEl = document.getElementById('hud-status');
+
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        powerPreference: 'high-performance',
+        stencil: false
+      });
+    } catch (e) {
+      fallbackEl.style.display = 'flex';
+      throw e;
+    }
+
+    const getDPR = () => Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setPixelRatio(getDPR());
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+
+    const scene = new THREE.Scene();
+    const fogColor = new THREE.Color(FOG_COLOR_HEX);
+    scene.background = fogColor;
+    scene.fog = new THREE.FogExp2(FOG_COLOR_HEX, FOG_DENSITY);
+
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.5, 760);
+    const reflCamera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.5, 760);
+    const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.04);
+
+    // Half-resolution planar reflection render target
+    const drawSize = new THREE.Vector2();
+    renderer.getDrawingBufferSize(drawSize);
+    const rtType = renderer.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    const reflRT = new THREE.WebGLRenderTarget(
+      Math.max(2, Math.floor(drawSize.x * 0.5)),
+      Math.max(2, Math.floor(drawSize.y * 0.5)),
+      {
+        type: rtType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true,
+        stencilBuffer: false,
+        generateMipmaps: false
+      }
+    );
+    reflRT.texture.wrapS = THREE.ClampToEdgeWrapping;
+    reflRT.texture.wrapT = THREE.ClampToEdgeWrapping;
+
+    // -------------------------------------------------------------------------
+    // Deterministic PRNG & Geometry Utilities
+    // -------------------------------------------------------------------------
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return () => {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const rand = mulberry32(20990417);
+    const randRange = (min, max) => min + (max - min) * rand();
+    const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+
+    function mergeGeos(geos) {
+      let totalVerts = 0;
+      const expanded = [];
+      for (const g of geos) {
+        const ng = g.index ? g.toNonIndexed() : g;
+        const pos = ng.attributes.position;
+        if (!pos || pos.count === 0) continue;
+        totalVerts += pos.count;
+        expanded.push(ng);
+      }
+      const positions = new Float32Array(totalVerts * 3);
+      const normals = new Float32Array(totalVerts * 3);
+      const uvs = new Float32Array(totalVerts * 2);
+
+      let vOff = 0;
+      for (const g of expanded) {
+        const pos = g.attributes.position;
+        const norm = g.attributes.normal;
+        const uv = g.attributes.uv;
+        const count = pos.count;
+        positions.set(pos.array, vOff * 3);
+        if (norm) normals.set(norm.array, vOff * 3);
+        if (uv) uvs.set(uv.array, vOff * 2);
+        vOff += count;
+        g.dispose();
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      return out;
+    }
+
+    function placeBox(w, h, d, m4) {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(0, h * 0.5, 0);
+      if (m4) g.applyMatrix4(m4);
+      return g;
+    }
+
+    // Box with properly scaled repeating UVs per face for skyscrapers
+    function makeFacadeBox(w, h, d, tileU, tileV, matrix) {
+      const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+      const uv = g.attributes.uv;
+      // Non-indexed BoxGeometry: 6 faces * 6 verts = 36 verts
+      // Face order: +X, -X, +Y, -Y, +Z, -Z
+      const faceScale = [
+        [d / tileU, h / tileV],
+        [d / tileU, h / tileV],
+        [0.01, 0.01], // top (covered by parapet/roof)
+        [0.01, 0.01], // bottom
+        [w / tileU, h / tileV],
+        [w / tileU, h / tileV]
+      ];
+      for (let f = 0; f < 6; f++) {
+        const [su, sv] = faceScale[f];
+        const base = f * 6;
+        for (let i = 0; i < 6; i++) {
+          const idx = base + i;
+          if (f === 2 || f === 3) {
+            uv.setXY(idx, 0.01, 0.01);
+          } else {
+            uv.setXY(idx, uv.getX(idx) * su, uv.getY(idx) * sv);
+          }
+        }
+      }
+      g.translate(0, h * 0.5, 0);
+      if (matrix) g.applyMatrix4(matrix);
+      return g;
+    }
+
+    function remapFaceUV(geo, faceIndex, u0, v0, u1, v1) {
+      const uv = geo.attributes.uv;
+      const base = faceIndex * 6;
+      for (let i = 0; i < 6; i++) {
+        const idx = base + i;
+        const u = uv.getX(idx);
+        const v = uv.getY(idx);
+        uv.setXY(idx, u0 + u * (u1 - u0), v0 + v * (v1 - v0));
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Procedural Canvas Textures (Zero External Assets)
+    // -------------------------------------------------------------------------
+    function makeFacadeTextures(style) {
+      const W = 512;
+      const H = 1024;
+
+      const cMap = document.createElement('canvas');
+      cMap.width = W; cMap.height = H;
+      const ctxM = cMap.getContext('2d');
+
+      const cEmi = document.createElement('canvas');
+      cEmi.width = W; cEmi.height = H;
+      const ctxE = cEmi.getContext('2d');
+
+      const cRough = document.createElement('canvas');
+      cRough.width = W; cRough.height = H;
+      const ctxR = cRough.getContext('2d');
+
+      // Base structural concrete / smoked steel
+      const baseColors = ['#0c1220', '#12151f', '#0d111a', '#091124'];
+      ctxM.fillStyle = baseColors[style];
+      ctxM.fillRect(0, 0, W, H);
+      ctxE.fillStyle = '#000000';
+      ctxE.fillRect(0, 0, W, H);
+      ctxR.fillStyle = '#787878';
+      ctxR.fillRect(0, 0, W, H);
+
+      // Subtle vertical weathering streaks
+      for (let x = 0; x < W; x += 6) {
+        const shade = randRange(0, 1) > 0.5 ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.14)';
+        ctxM.fillStyle = shade;
+        ctxM.fillRect(x, 0, randRange(2, 5), H);
+      }
+
+      const palettes = [
+        // Style 0: Corporate glass curtain (cool cyan + icy white + sparse amber)
+        ['#99f2ff', '#45d4ff', '#d4f7ff', '#62a4ff', '#ffd28a'],
+        // Style 1: Brutalist residential (warm amber + sodium + occasional magenta)
+        ['#ffb35c', '#ffd996', '#ff8e47', '#ff4796', '#7ce7ff'],
+        // Style 2: Kowloon dense neon mix (amber + cyan + pink)
+        ['#ffca78', '#3cf0ff', '#ff4b9d', '#ff9b42', '#e4f8ff', '#a7ffdc'],
+        // Style 3: High-tech arcology (cyan + violet + cool blue)
+        ['#00f0ff', '#8c5cff', '#66b8ff', '#d6f8ff', '#ff3b9a']
+      ];
+      const pal = palettes[style];
+
+      const cols = [16, 10, 12, 8][style];
+      const rows = [40, 32, 36, 28][style];
+      const cw = W / cols;
+      const ch = H / rows;
+      const padX = [3, 6, 4, 5][style];
+      const padY = [5, 7, 6, 8][style];
+
+      const litProb = [0.46, 0.34, 0.52, 0.32][style];
+
+      for (let r = 0; r < rows; r++) {
+        // Mechanical dark louver floors
+        const isMech = (r % 11 === 4) || (style === 3 && r % 7 === 0);
+        if (isMech) {
+          ctxM.fillStyle = '#070a12';
+          ctxM.fillRect(0, r * ch, W, ch);
+          ctxR.fillStyle = '#b0b0b0';
+          ctxR.fillRect(0, r * ch, W, ch);
+          if (rand() < 0.45) {
+            // Subtle architectural floor band light
+            const bandCol = style === 1 ? '#ff7c3a' : (style === 3 ? '#7c4dff' : '#00dcff');
+            ctxE.fillStyle = bandCol;
+            ctxE.globalAlpha = randRange(0.28, 0.72);
+            ctxE.fillRect(0, r * ch + ch * 0.42, W, 2.5);
+            ctxE.globalAlpha = 1;
+          }
+          continue;
+        }
+
+        // Office cluster coherence
+        const floorBoost = rand() < 0.25 ? 0.32 : (rand() < 0.22 ? -0.2 : 0.0);
+        const floorCol = pick(pal);
+
+        // Subtle dark ledge line between floors
+        ctxM.fillStyle = 'rgba(0,0,0,0.45)';
+        ctxM.fillRect(0, r * ch, W, 2);
+
+        let clusterLit = false;
+        let clusterCol = floorCol;
+        for (let c = 0; c < cols; c++) {
+          const x = c * cw + padX;
+          const y = r * ch + padY;
+          const ww = cw - padX * 2;
+          const hh = ch - padY * 2;
+
+          // Glass surface is glossier than concrete frame
+          ctxR.fillStyle = '#222222';
+          ctxR.fillRect(x, y, ww, hh);
+
+          if (c % 3 === 0 || rand() < 0.45) {
+            clusterLit = rand() < (litProb + floorBoost);
+            clusterCol = rand() < 0.65 ? floorCol : pick(pal);
+          }
+
+          if (clusterLit && rand() < 0.88) {
+            const bright = randRange(0.35, 1.0);
+            ctxM.fillStyle = clusterCol;
+            ctxM.globalAlpha = bright * 0.55;
+            ctxM.fillRect(x, y, ww, hh);
+
+            ctxE.fillStyle = clusterCol;
+            ctxE.globalAlpha = bright * (style === 2 ? 0.92 : 0.82);
+            ctxE.fillRect(x, y, ww, hh);
+
+            // Subtle interior blinds / depth shadow in window
+            if (rand() < 0.55) {
+              ctxE.fillStyle = '#000000';
+              ctxE.globalAlpha = randRange(0.25, 0.58);
+              ctxE.fillRect(x, y, ww, hh * randRange(0.22, 0.5));
+            }
+            if (ww > 16 && rand() < 0.4) {
+              ctxE.fillStyle = '#000000';
+              ctxE.globalAlpha = 0.5;
+              ctxE.fillRect(x + ww * 0.48, y, 2, hh);
+            }
+            ctxM.globalAlpha = 1;
+            ctxE.globalAlpha = 1;
+          } else {
+            ctxM.fillStyle = '#09101f';
+            ctxM.fillRect(x, y, ww, hh);
+          }
+        }
+      }
+
+      // Vertical accent structural mullions / glowing tech strips
+      if (style === 0 || style === 3) {
+        const stripCol = style === 3 ? '#00f0ff' : '#3eb8ff';
+        for (const sx of [6, W - 10]) {
+          ctxE.fillStyle = stripCol;
+          ctxE.globalAlpha = 0.65;
+          ctxE.fillRect(sx, 0, 3, H);
+          ctxE.globalAlpha = 1;
+        }
+      }
+
+      const setupTex = (cvs, isSRGB) => {
+        const t = new THREE.CanvasTexture(cvs);
+        t.wrapS = THREE.RepeatWrapping;
+        t.wrapT = THREE.RepeatWrapping;
+        t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        if (isSRGB) t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+
+      return {
+        map: setupTex(cMap, true),
+        emissiveMap: setupTex(cEmi, true),
+        roughnessMap: setupTex(cRough, false)
+      };
+    }
+
+    function addScanlines(ctx, x, y, w, h, alpha = 0.14) {
+      ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+      for (let yy = y; yy < y + h; yy += 4) {
+        ctx.fillRect(x, yy, w, 1.5);
+      }
+    }
+
+    // Atlas of 8 vertical Tokyo/cyberpunk neon blade signs (8 columns x 1 row)
+    function makeNeonAtlasVertical() {
+      const W = 1024;
+      const H = 1024;
+      const cvs = document.createElement('canvas');
+      cvs.width = W; cvs.height = H;
+      const ctx = cvs.getContext('2d');
+
+      ctx.fillStyle = '#090c14';
+      ctx.fillRect(0, 0, W, H);
+
+      const signs = [
+        { bg: '#16061a', border: '#ff2e88', text: 'ネオン夜市', col: '#ffd2eb', glow: '#ff2e88', accent: '#00f0ff' },
+        { bg: '#04141d', border: '#00f0ff', text: 'サイバー網', col: '#e2fbff', glow: '#00e5ff', accent: '#ff3d9a' },
+        { bg: '#1a0f04', border: '#ff9b28', text: 'ホテル極楽', col: '#fff1cc', glow: '#ff9824', accent: '#ff2e88' },
+        { bg: '#100720', border: '#a35cff', text: '電脳市場九', col: '#f0e3ff', glow: '#9a4dff', accent: '#00f0ff' },
+        { bg: '#041b17', border: '#1affb2', text: 'ラーメン空', col: '#dcfff4', glow: '#14f0a8', accent: '#ffb03b' },
+        { bg: '#1d0512', border: '#ff3366', text: '未来都市弐', col: '#ffe1e8', glow: '#ff2a60', accent: '#ffbe3d' },
+        { bg: '#071426', border: '#3ca8ff', text: 'データ無限', col: '#e2f2ff', glow: '#3ca8ff', accent: '#00f5ff' },
+        { bg: '#190b19', border: '#ff52d9', text: '東京２０９', col: '#ffe3fa', glow: '#ff38d2', accent: '#42f2ff' }
+      ];
+
+      const cols = 8;
+      const cw = W / cols;
+      for (let i = 0; i < cols; i++) {
+        const s = signs[i];
+        const x = i * cw;
+        const pad = 10;
+
+        ctx.fillStyle = s.bg;
+        ctx.fillRect(x + 4, 4, cw - 8, H - 8);
+
+        // Glowing neon frame
+        ctx.save();
+        ctx.strokeStyle = s.border;
+        ctx.shadowColor = s.glow;
+        ctx.shadowBlur = 18;
+        ctx.lineWidth = 6;
+        ctx.strokeRect(x + pad, pad, cw - pad * 2, H - pad * 2);
+        ctx.restore();
+
+        // Inner accent bar top & bottom
+        ctx.save();
+        ctx.fillStyle = s.accent;
+        ctx.shadowColor = s.accent;
+        ctx.shadowBlur = 12;
+        ctx.fillRect(x + 22, 34, cw - 44, 14);
+        ctx.fillRect(x + 22, H - 56, cw - 44, 22);
+        ctx.restore();
+
+        // Small geometric icon near top
+        ctx.save();
+        ctx.strokeStyle = s.accent;
+        ctx.lineWidth = 4;
+        ctx.shadowColor = s.accent;
+        ctx.shadowBlur = 10;
+        const cx = x + cw * 0.5;
+        ctx.beginPath();
+        ctx.arc(cx, 102, 22, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - 12, 102);
+        ctx.lineTo(cx + 12, 102);
+        ctx.stroke();
+        ctx.restore();
+
+        // Vertical Japanese/cyber characters
+        ctx.save();
+        ctx.font = '900 74px "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = s.glow;
+        ctx.shadowBlur = 24;
+        ctx.fillStyle = s.col;
+        const chars = [...s.text];
+        const startY = 208;
+        const stepY = 148;
+        for (let k = 0; k < chars.length; k++) {
+          ctx.fillText(chars[k], cx, startY + k * stepY);
+        }
+        ctx.restore();
+
+        addScanlines(ctx, x + 4, 4, cw - 8, H - 8, 0.16);
+      }
+
+      const tex = new THREE.CanvasTexture(cvs);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      return tex;
+    }
+
+    // Atlas of 8 wide horizontal billboards (2 cols x 4 rows)
+    function makeNeonAtlasHorizontal() {
+      const W = 1024;
+      const H = 1024;
+      const cvs = document.createElement('canvas');
+      cvs.width = W; cvs.height = H;
+      const ctx = cvs.getContext('2d');
+
+      ctx.fillStyle = '#070a12';
+      ctx.fillRect(0, 0, W, H);
+
+      const boards = [
+        { bg1: '#1a0624', bg2: '#081b2b', main: 'KAIRO // 09', sub: '神経リンク ・ 未来', glow: '#ff2e88', accent: '#00f0ff', icon: 'sun' },
+        { bg1: '#041826', bg2: '#070c1c', main: 'SYNTH CORP', sub: 'バイオ工学 ・ 2099', glow: '#00f0ff', accent: '#ff3ca6', icon: 'ring' },
+        { bg1: '#1f0d04', bg2: '#120816', main: 'RAMEN 24H', sub: '極楽ラーメン ・ 営業', glow: '#ff9d2b', accent: '#ff2e7a', icon: 'wave' },
+        { bg1: '#0e0722', bg2: '#051526', main: 'AURA OS', sub: '量子クラウド ・ 接続', glow: '#9b5cff', accent: '#00f5ff', icon: 'grid' },
+        { bg1: '#041d18', bg2: '#091020', main: 'PULSE BAR', sub: '地下音楽 ・ 午前四時', glow: '#1affb2', accent: '#ff52b8', icon: 'bars' },
+        { bg1: '#1f0514', bg2: '#0f081e', main: 'NOVA LAB', sub: '新東京技術 ・ 試験', glow: '#ff3670', accent: '#ffd04d', icon: 'diamond' },
+        { bg1: '#071429', bg2: '#150821', main: 'ZERO ONE', sub: '電脳空間 ・ 記憶', glow: '#3eb0ff', accent: '#ff38b8', icon: 'eye' },
+        { bg1: '#1a1106', bg2: '#071626', main: 'CYBER HOTEL', sub: '天空宿泊 ・ 予約', glow: '#ffbe3d', accent: '#00eaff', icon: 'arrow' }
+      ];
+
+      const cols = 2;
+      const rows = 4;
+      const cw = W / cols;
+      const ch = H / rows;
+
+      for (let i = 0; i < boards.length; i++) {
+        const b = boards[i];
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const x = col * cw;
+        const y = row * ch;
+
+        const grad = ctx.createLinearGradient(x, y, x + cw, y + ch);
+        grad.addColorStop(0, b.bg1);
+        grad.addColorStop(1, b.bg2);
+        ctx.fillStyle = grad;
+        ctx.fillRect(x + 4, y + 4, cw - 8, ch - 8);
+
+        // Glowing border
+        ctx.save();
+        ctx.strokeStyle = b.glow;
+        ctx.shadowColor = b.glow;
+        ctx.shadowBlur = 18;
+        ctx.lineWidth = 6;
+        ctx.strokeRect(x + 12, y + 12, cw - 24, ch - 24);
+        ctx.restore();
+
+        // Decorative cyber emblem on the right
+        const ix = x + cw - 92;
+        const iy = y + ch * 0.5;
+        ctx.save();
+        ctx.strokeStyle = b.accent;
+        ctx.fillStyle = b.accent;
+        ctx.shadowColor = b.accent;
+        ctx.shadowBlur = 16;
+        ctx.lineWidth = 5;
+        if (b.icon === 'sun') {
+          ctx.beginPath(); ctx.arc(ix, iy, 46, 0, Math.PI * 2); ctx.stroke();
+          for (let yy = -26; yy <= 34; yy += 14) {
+            ctx.fillStyle = b.bg1;
+            ctx.fillRect(ix - 50, iy + yy, 100, 5);
+          }
+        } else if (b.icon === 'ring') {
+          ctx.beginPath(); ctx.arc(ix, iy, 44, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(ix, iy, 22, 0, Math.PI * 2); ctx.stroke();
+        } else if (b.icon === 'diamond') {
+          ctx.beginPath();
+          ctx.moveTo(ix, iy - 46); ctx.lineTo(ix + 46, iy);
+          ctx.lineTo(ix, iy + 46); ctx.lineTo(ix - 46, iy);
+          ctx.closePath(); ctx.stroke();
+        } else if (b.icon === 'bars') {
+          [26, 56, 38, 72, 46].forEach((bh, k) => {
+            ctx.fillRect(ix - 42 + k * 19, iy + 36 - bh, 12, bh);
+          });
+        } else if (b.icon === 'eye') {
+          ctx.beginPath();
+          ctx.moveTo(ix - 48, iy);
+          ctx.quadraticCurveTo(ix, iy - 44, ix + 48, iy);
+          ctx.quadraticCurveTo(ix, iy + 44, ix - 48, iy);
+          ctx.stroke();
+          ctx.beginPath(); ctx.arc(ix, iy, 13, 0, Math.PI * 2); ctx.fill();
+        } else if (b.icon === 'grid') {
+          for (let g = -36; g <= 36; g += 24) {
+            ctx.beginPath(); ctx.moveTo(ix + g, iy - 40); ctx.lineTo(ix + g, iy + 40); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(ix - 40, iy + g); ctx.lineTo(ix + 40, iy + g); ctx.stroke();
+          }
+        } else if (b.icon === 'wave') {
+          ctx.beginPath();
+          for (let dx = -44; dx <= 44; dx += 4) {
+            const dy = Math.sin(dx * 0.14) * 26;
+            if (dx === -44) ctx.moveTo(ix + dx, iy + dy);
+            else ctx.lineTo(ix + dx, iy + dy);
+          }
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(ix - 36, iy + 26); ctx.lineTo(ix, iy - 34); ctx.lineTo(ix + 36, iy + 26);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(ix - 20, iy + 34); ctx.lineTo(ix, iy - 4); ctx.lineTo(ix + 20, iy + 34);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Main bold title
+        ctx.save();
+        ctx.font = '900 50px system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#f8fbff';
+        ctx.shadowColor = b.glow;
+        ctx.shadowBlur = 22;
+        ctx.fillText(b.main, x + 30, y + ch * 0.42);
+        ctx.restore();
+
+        // Subline in Japanese
+        ctx.save();
+        ctx.font = '700 26px "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif';
+        ctx.fillStyle = b.accent;
+        ctx.shadowColor = b.accent;
+        ctx.shadowBlur = 12;
+        ctx.fillText(b.sub, x + 32, y + ch * 0.72);
+        ctx.restore();
+
+        addScanlines(ctx, x + 4, y + 4, cw - 8, ch - 8, 0.13);
+      }
+
+      const tex = new THREE.CanvasTexture(cvs);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      return tex;
+    }
+
+    function makeGlowSpriteTexture() {
+      const S = 128;
+      const cvs = document.createElement('canvas');
+      cvs.width = S; cvs.height = S;
+      const ctx = cvs.getContext('2d');
+      const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+      g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+      g.addColorStop(0.18, 'rgba(255,255,255,0.62)');
+      g.addColorStop(0.45, 'rgba(255,255,255,0.18)');
+      g.addColorStop(0.75, 'rgba(255,255,255,0.04)');
+      g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, S, S);
+      const tex = new THREE.CanvasTexture(cvs);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function makeSteamTexture() {
+      const S = 128;
+      const cvs = document.createElement('canvas');
+      cvs.width = S; cvs.height = S;
+      const ctx = cvs.getContext('2d');
+      ctx.clearRect(0, 0, S, S);
+      for (let i = 0; i < 6; i++) {
+        const cx = S * (0.36 + rand() * 0.28);
+        const cy = S * (0.36 + rand() * 0.28);
+        const rad = S * (0.28 + rand() * 0.22);
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+        g.addColorStop(0, 'rgba(200, 235, 255, 0.22)');
+        g.addColorStop(0.55, 'rgba(130, 190, 240, 0.08)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, S, S);
+      }
+      const tex = new THREE.CanvasTexture(cvs);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const glowTex = makeGlowSpriteTexture();
+    const steamTex = makeSteamTexture();
+    const neonVertTex = makeNeonAtlasVertical();
+    const neonHorizTex = makeNeonAtlasHorizontal();
+
+    // -------------------------------------------------------------------------
+    // Lighting (Atmospheric Midnight Cyberpunk)
+    // -------------------------------------------------------------------------
+    const hemiLight = new THREE.HemisphereLight(0x2d6aa0, 0x3b1332, 1.05);
+    scene.add(hemiLight);
+
+    const moonLight = new THREE.DirectionalLight(0x7fb8ff, 0.65);
+    moonLight.position.set(120, 220, -90);
+    scene.add(moonLight);
+
+    const accentRim = new THREE.DirectionalLight(0xff2e88, 0.38);
+    accentRim.position.set(-140, 90, 120);
+    scene.add(accentRim);
+
+    // -------------------------------------------------------------------------
+    // Cinematic Procedural Sky Dome
+    // -------------------------------------------------------------------------
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uFogColor: { value: fogColor.clone() }
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uFogColor;
+        varying vec3 vDir;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p *= 2.05;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = clamp(d.y, 0.0, 1.0);
+
+          vec3 zenith = vec3(0.004, 0.008, 0.022);
+          vec3 midSky = vec3(0.012, 0.028, 0.072);
+          vec3 col = mix(uFogColor, midSky, smoothstep(0.0, 0.28, h));
+          col = mix(col, zenith, smoothstep(0.22, 0.85, h));
+
+          // City light pollution band (warm magenta + cyan glow varying by azimuth)
+          float az = atan(d.z, d.x);
+          vec3 glowMag = vec3(0.19, 0.035, 0.14);
+          vec3 glowCyn = vec3(0.015, 0.13, 0.20);
+          vec3 glowMix = mix(glowCyn, glowMag, 0.5 + 0.5 * sin(az * 2.0 + 0.8));
+          col += glowMix * exp(-h * 5.8) * 0.85;
+
+          // Drifting night clouds lit from below by neon skyline
+          if (d.y > 0.02) {
+            vec2 cuv = d.xz / (d.y + 0.22) * 1.15;
+            cuv += vec2(uTime * 0.006, -uTime * 0.003);
+            float cl = fbm(cuv);
+            float cloudMask = smoothstep(0.45, 0.82, cl) * smoothstep(0.02, 0.18, d.y) * smoothstep(0.95, 0.32, d.y);
+            vec3 cloudCol = mix(vec3(0.025, 0.085, 0.14), vec3(0.14, 0.03, 0.11), 0.5 + 0.5 * sin(az * 3.0 - uTime * 0.03));
+            col += cloudCol * cloudMask * 0.9;
+          }
+
+          // Sparse high-altitude stars
+          if (d.y > 0.14) {
+            vec2 suv = floor((d.xz / (d.y + 0.35)) * 220.0);
+            float sr = hash21(suv);
+            if (sr > 0.9965) {
+              float tw = 0.55 + 0.45 * sin(uTime * 1.8 + sr * 600.0);
+              col += vec3(0.75, 0.88, 1.0) * tw * smoothstep(0.14, 0.55, d.y) * 0.9;
+            }
+          }
+
+          // Smooth bottom blend into fog
+          col = mix(uFogColor * 0.85, col, smoothstep(-0.04, 0.06, d.y));
+
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(560, 32, 20), skyMat);
+    scene.add(skyDome);
+
+    // -------------------------------------------------------------------------
+    // Wet Reflective Asphalt Ring Avenue & Urban Ground (Planar Reflection)
+    // -------------------------------------------------------------------------
+    const roadMat = new THREE.ShaderMaterial({
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uFogColor: { value: fogColor.clone() },
+        uFogDensity: { value: FOG_DENSITY },
+        uReflection: { value: reflRT.texture },
+        uResolution: { value: drawSize.clone() }
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uFogColor;
+        uniform float uFogDensity;
+        uniform sampler2D uReflection;
+        uniform vec2 uResolution;
+        varying vec3 vWorldPos;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.5);
+          return fract(p.x * p.y);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p *= 2.04;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        // Animated raindrop ripple gradient on wet puddles
+        vec2 rainRipples(vec2 uv, float t) {
+          vec2 cell = floor(uv);
+          vec2 f = fract(uv) - 0.5;
+          vec2 grad = vec2(0.0);
+          for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+              vec2 off = vec2(float(x), float(y));
+              vec2 id = cell + off;
+              float h = hash21(id);
+              vec2 center = off + vec2(hash21(id + 17.3), hash21(id + 41.7)) * 0.6 - 0.3;
+              vec2 d = f - center;
+              float dist = length(d);
+              float phase = fract(t * 0.85 + h * 10.0);
+              float radius = phase * 0.58;
+              float ring = sin((dist - radius) * 42.0) * exp(-abs(dist - radius) * 26.0) * (1.0 - phase);
+              if (dist > 0.001) grad += (d / dist) * ring;
+            }
+          }
+          return grad;
+        }
+
+        void main() {
+          vec2 xz = vWorldPos.xz;
+          float r = length(xz);
+          float theta = atan(xz.y, xz.x);
+          vec3 viewVec = cameraPosition - vWorldPos;
+          float dist = length(viewVec);
+          vec3 V = viewVec / max(dist, 0.0001);
+
+          bool onRoad = (r >= 41.4 && r <= 70.6);
+
+          // Procedural puddle distribution + tire wear ruts
+          float pNoise = fbm(xz * 0.075 + vec2(2.3, -1.7));
+          float grain = noise(xz * 2.6);
+          float rut = exp(-pow((r - 47.0) * 0.45, 2.0)) + exp(-pow((r - 53.0) * 0.45, 2.0))
+                    + exp(-pow((r - 59.0) * 0.45, 2.0)) + exp(-pow((r - 65.0) * 0.45, 2.0));
+          float puddle = smoothstep(0.36, 0.60, pNoise + (onRoad ? rut * 0.14 : -0.06));
+
+          // Base dark wet asphalt / sidewalk concrete
+          vec3 baseCol = onRoad ? vec3(0.011, 0.014, 0.022) : vec3(0.016, 0.020, 0.032);
+          baseCol *= (0.78 + 0.42 * grain);
+
+          // Sidewalk paving slabs
+          if (!onRoad) {
+            float slabA = smoothstep(0.06, 0.11, abs(fract(r * 0.35) - 0.5));
+            float slabB = smoothstep(0.04, 0.09, abs(fract(theta * 24.0) - 0.5));
+            baseCol *= mix(0.62, 1.0, slabA * slabB);
+          } else {
+            // Crisp concentric lane lines
+            float outerLine = smoothstep(0.24, 0.08, abs(r - 68.6));
+            float innerLine = smoothstep(0.24, 0.08, abs(r - 43.4));
+            float centerDouble = smoothstep(0.18, 0.06, abs(r - 55.55)) + smoothstep(0.18, 0.06, abs(r - 56.45));
+            float dashMask = smoothstep(0.35, 0.45, abs(fract(theta * 26.0) - 0.5));
+            float laneL = smoothstep(0.16, 0.06, abs(r - 49.6)) * dashMask;
+            float laneR = smoothstep(0.16, 0.06, abs(r - 62.4)) * dashMask;
+
+            // Crosswalk stripes at 4 radial avenues
+            float cwAng = abs(sin(theta * 2.0));
+            float cwMask = smoothstep(0.04, 0.015, cwAng) * smoothstep(0.5, 0.3, abs(fract(r * 0.55) - 0.5));
+
+            vec3 whitePaint = vec3(0.16, 0.21, 0.26);
+            vec3 amberPaint = vec3(0.34, 0.19, 0.06);
+            baseCol = mix(baseCol, whitePaint, clamp(outerLine + innerLine + (laneL + laneR) * 0.72 + cwMask * 0.42, 0.0, 1.0) * (1.0 - puddle * 0.35));
+            baseCol = mix(baseCol, amberPaint, clamp(centerDouble, 0.0, 1.0) * 0.85 * (1.0 - puddle * 0.25));
+          }
+
+          // Animated raindrop ripple perturbation (stronger in puddles)
+          vec2 rip = (dist < 140.0) ? rainRipples(xz * 1.1, uTime) * puddle * smoothstep(140.0, 35.0, dist) : vec2(0.0);
+
+          // Planar reflection sampling with vertical wet asphalt neon smear
+          vec2 screenUV = gl_FragCoord.xy / uResolution;
+          vec2 reflUV = vec2(screenUV.x, 1.0 - screenUV.y);
+          vec2 distOffset = rip * 0.008 + vec2((grain - 0.5) * 0.004 * (1.0 - puddle), 0.0);
+
+          float smear = mix(0.020, 0.0022, puddle);
+          vec3 refl = vec3(0.0);
+          refl += texture2D(uReflection, clamp(reflUV + distOffset + vec2(0.0, -smear * 2.0), 0.002, 0.998)).rgb * 0.14;
+          refl += texture2D(uReflection, clamp(reflUV + distOffset + vec2(0.0, -smear),       0.002, 0.998)).rgb * 0.22;
+          refl += texture2D(uReflection, clamp(reflUV + distOffset,                            0.002, 0.998)).rgb * 0.30;
+          refl += texture2D(uReflection, clamp(reflUV + distOffset + vec2(0.0,  smear),       0.002, 0.998)).rgb * 0.22;
+          refl += texture2D(uReflection, clamp(reflUV + distOffset + vec2(0.0,  smear * 2.0), 0.002, 0.998)).rgb * 0.12;
+
+          // Fresnel blend for wet mirror sheen
+          float ndotv = clamp(V.y, 0.0, 1.0);
+          float fresnel = mix(0.24, 1.0, pow(1.0 - ndotv, 2.6));
+          float reflStrength = fresnel * mix(0.50, 1.18, puddle) * (onRoad ? 1.0 : 0.62);
+
+          vec3 col = baseCol + refl * reflStrength;
+
+          // Specular rain pools aligned with alternating cyan/amber curb lamps
+          float lampWave = pow(max(0.0, cos(theta * 24.0)), 14.0);
+          float nearInner = exp(-pow((r - 42.2) * 0.28, 2.0));
+          float nearOuter = exp(-pow((r - 69.8) * 0.28, 2.0));
+          float alt = step(0.0, sin(theta * 12.0));
+          vec3 lampCol = mix(vec3(0.02, 0.28, 0.38), vec3(0.38, 0.18, 0.05), alt);
+          col += lampCol * lampWave * (nearInner + nearOuter) * (0.42 + 0.65 * puddle);
+
+          // Subtle cyan & magenta rain ripple sparkle
+          float glint = pow(clamp(length(rip) * 1.4, 0.0, 1.0), 2.5);
+          col += vec3(0.22, 0.42, 0.62) * glint * puddle * 0.32;
+
+          // Exact FogExp2 match
+          float fogFactor = 1.0 - exp(-(uFogDensity * dist) * (uFogDensity * dist));
+          col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `
+    });
+    const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(920, 920, 1, 1), roadMat);
+    groundMesh.rotation.x = -Math.PI / 2;
+    scene.add(groundMesh);
+
+    // -------------------------------------------------------------------------
+    // Shared Building Materials
+    // -------------------------------------------------------------------------
+    const facadeMats = [0, 1, 2, 3].map((style) => {
+      const t = makeFacadeTextures(style);
+      return new THREE.MeshStandardMaterial({
+        map: t.map,
+        emissive: new THREE.Color(0xffffff),
+        emissiveMap: t.emissiveMap,
+        emissiveIntensity: [1.32, 1.26, 1.42, 1.35][style],
+        roughnessMap: t.roughnessMap,
+        roughness: 0.55,
+        metalness: 0.58
+      });
+    });
+
+    const darkStructMat = new THREE.MeshStandardMaterial({
+      color: 0x0c111d,
+      roughness: 0.68,
+      metalness: 0.42
+    });
+
+    const neonStripColors = [
+      new THREE.Color(0x00f0ff).multiplyScalar(1.9),
+      new THREE.Color(0xff2e88).multiplyScalar(1.85),
+      new THREE.Color(0xff9b28).multiplyScalar(1.7),
+      new THREE.Color(0x9a5cff).multiplyScalar(1.8),
+      new THREE.Color(0x1affb2).multiplyScalar(1.75)
+    ];
+
+    const neonVertMat = new THREE.MeshBasicMaterial({
+      map: neonVertTex,
+      color: new THREE.Color(1.45, 1.45, 1.45)
+    });
+
+    const neonHorizMat = new THREE.MeshBasicMaterial({
+      map: neonHorizTex,
+      color: new THREE.Color(1.48, 1.48, 1.48)
+    });
+
+    // Collectors for batched geometry (super low draw calls -> locked 60 fps)
+    const facadeGeos = [[], [], [], []];
+    const darkGeos = [];
+    const neonStripMatrices = [];
+    const neonStripColorsArr = [];
+    const vertSignGeos = [];
+    const horizSignGeos = [];
+    const beaconPositions = [];
+    const haloData = []; // { x, y, z, size, color, opacity }
+    const flickerSigns = [];
+
+    const tmpMat = new THREE.Matrix4();
+    const tmpPos = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpScale = new THREE.Vector3();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+
+    function addNeonStrip(x, y, z, sx, sy, sz, rotY, color) {
+      tmpPos.set(x, y, z);
+      tmpQuat.setFromAxisAngle(yAxis, rotY);
+      tmpScale.set(sx, sy, sz);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      neonStripMatrices.push(tmpMat.clone());
+      neonStripColorsArr.push(color);
+    }
+
+    // Add a skyscraper oriented with local +Z facing direction (nx, nz)
+    function addSkyscraper(opts) {
+      const {
+        x, z, nx, nz, w, d, h, style, detailTier
+      } = opts;
+      const rotY = Math.atan2(nx, nz);
+      const bQuat = new THREE.Quaternion().setFromAxisAngle(yAxis, rotY);
+
+      const toWorld = (lx, ly, lz) => {
+        const v = new THREE.Vector3(lx, ly, lz).applyQuaternion(bQuat);
+        v.x += x; v.y += ly - ly; v.z += z;
+        return new THREE.Vector3(
+          x + lx * Math.cos(rotY) + lz * Math.sin(rotY),
+          ly,
+          z - lx * Math.sin(rotY) + lz * Math.cos(rotY)
+        );
+      };
+
+      const makeMat = (lx, ly, lz, extraRotY = 0) => {
+        const p = toWorld(lx, ly, lz);
+        const q = new THREE.Quaternion().setFromAxisAngle(yAxis, rotY + extraRotY);
+        return new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1));
+      };
+
+      // Podium base (wider commercial plinth for canyon buildings)
+      let mainStartY = 0;
+      if (detailTier >= 2) {
+        const ph = randRange(7, 13);
+        const pw = w * 1.12;
+        const pd = d * 1.14;
+        facadeGeos[style].push(makeFacadeBox(pw, ph, pd, 12, 16, makeMat(0, 0, 0)));
+        darkGeos.push(placeBox(pw + 0.5, 0.7, pd + 0.5, makeMat(0, ph, 0)));
+
+        // Glowing storefront awning neon line facing the ring road
+        const ac = pick(neonStripColors);
+        const awPos = toWorld(0, ph - 0.8, pd * 0.5 + 0.25);
+        addNeonStrip(awPos.x, awPos.y, awPos.z, pw * 0.94, 0.42, 0.35, rotY, ac);
+        const awPos2 = toWorld(0, 4.1, pd * 0.5 + 0.22);
+        addNeonStrip(awPos2.x, awPos2.y, awPos2.z, pw * 0.86, 0.28, 0.28, rotY, pick(neonStripColors));
+        mainStartY = ph;
+      }
+
+      // Main tower body
+      const bodyH = Math.max(18, h - mainStartY);
+      const tileU = randRange(13, 21);
+      const tileV = randRange(24, 34);
+      facadeGeos[style].push(makeFacadeBox(w, bodyH, d, tileU, tileV, makeMat(0, mainStartY, 0)));
+      darkGeos.push(placeBox(w + 0.6, 1.1, d + 0.6, makeMat(0, h, 0)));
+
+      // Stepped upper setbacks for cinematic silhouettes
+      let topY = h;
+      let topW = w;
+      let topD = d;
+      if (rand() < 0.72) {
+        const sw = w * randRange(0.58, 0.82);
+        const sd = d * randRange(0.58, 0.82);
+        const sh = randRange(8, 22);
+        facadeGeos[style].push(makeFacadeBox(sw, sh, sd, tileU, tileV, makeMat(0, h, 0)));
+        darkGeos.push(placeBox(sw + 0.5, 0.9, sd + 0.5, makeMat(0, h + sh, 0)));
+        topY = h + sh;
+        topW = sw;
+        topD = sd;
+      }
+
+      // Vertical glowing neon edge trim on hero/mid towers
+      const edgeProb = detailTier >= 2 ? 0.68 : 0.38;
+      if (rand() < edgeProb) {
+        const ec = pick(neonStripColors);
+        const sideSign = rand() < 0.5 ? 1 : -1;
+        const both = rand() < 0.55;
+        const sides = both ? [-1, 1] : [sideSign];
+        for (const s of sides) {
+          const ep = toWorld(s * (w * 0.5 + 0.14), mainStartY + bodyH * 0.5, d * 0.5 + 0.14);
+          addNeonStrip(ep.x, ep.y, ep.z, 0.28, bodyH * 0.94, 0.28, rotY, ec);
+        }
+        // Subtle glowing crown strip
+        const cp = toWorld(0, topY - 0.5, topD * 0.5 + 0.18);
+        addNeonStrip(cp.x, cp.y, cp.z, topW * 0.92, 0.45, 0.32, rotY, ec);
+      }
+
+      // Rooftop mechanical boxes, water towers & antenna masts
+      const acCount = detailTier >= 2 ? 2 : 1;
+      for (let i = 0; i < acCount; i++) {
+        darkGeos.push(placeBox(
+          randRange(2.4, topW * 0.42),
+          randRange(2.2, 5.2),
+          randRange(2.4, topD * 0.42),
+          makeMat(randRange(-topW * 0.22, topW * 0.22), topY, randRange(-topD * 0.22, topD * 0.22))
+        ));
+      }
+      if (rand() < (detailTier >= 2 ? 0.72 : 0.52)) {
+        const antH = randRange(12, 34);
+        const ax = randRange(-topW * 0.2, topW * 0.2);
+        const az = randRange(-topD * 0.2, topD * 0.2);
+        const mast = new THREE.CylinderGeometry(0.11, 0.34, antH, 5);
+        mast.translate(0, antH * 0.5, 0);
+        mast.applyMatrix4(makeMat(ax, topY, az));
+        darkGeos.push(mast);
+        const bp = toWorld(ax, topY + antH + 0.35, az);
+        beaconPositions.push(bp);
+      }
+
+      // Hero street-canyon neon signs (vertical hanging blades + wide billboards)
+      if (detailTier >= 2) {
+        // Horizontal billboard(s) on front facade
+        const bCount = rand() < 0.68 ? 2 : 1;
+        for (let b = 0; b < bCount; b++) {
+          const idx = Math.floor(rand() * 8);
+          const col = idx % 2;
+          const row = Math.floor(idx / 2);
+          const bw = randRange(w * 0.56, w * 0.92);
+          const bh = bw * randRange(0.42, 0.54);
+          const by = b === 0
+            ? randRange(mainStartY + 6, Math.min(h - bh * 0.8, 30))
+            : randRange(Math.min(h - bh * 0.8, 36), Math.max(40, h - bh * 0.7));
+          if (by + bh * 0.5 > h - 1.5) continue;
+
+          const bg = new THREE.BoxGeometry(bw, bh, 0.48).toNonIndexed();
+          const u0 = col / 2 + 0.006, u1 = (col + 1) / 2 - 0.006;
+          const v0 = (3 - row) / 4 + 0.008, v1 = (4 - row) / 4 - 0.008;
+          for (let f = 0; f < 6; f++) {
+            if (f === 4) remapFaceUV(bg, f, u0, v0, u1, v1); // +Z front
+            else remapFaceUV(bg, f, 0.002, 0.002, 0.005, 0.005);
+          }
+          bg.applyMatrix4(makeMat(0, by, d * 0.5 + 0.55));
+          horizSignGeos.push(bg);
+
+          // Soft neon glow halo floating slightly in front
+          const hp = toWorld(0, by, d * 0.5 + 1.25);
+          const hc = pick([0x00eaff, 0xff2e88, 0xff9b28, 0x9b5cff, 0x1affb2]);
+          haloData.push({ x: hp.x, y: hp.y, z: hp.z, size: bw * 1.45, color: hc, opacity: 0.16 });
+        }
+
+        // Protruding vertical blade signs (signature Tokyo/Hong Kong canyon density)
+        const vCount = rand() < 0.75 ? 2 : 1;
+        for (let v = 0; v < vCount; v++) {
+          const sIdx = Math.floor(rand() * 8);
+          const side = v === 0 ? (rand() < 0.5 ? -1 : 1) : -1;
+          const bx = side * (w * 0.42);
+          const bladeDepth = randRange(2.8, 4.4);
+          const bladeH = randRange(12, 24);
+          const by = randRange(9 + bladeH * 0.5, Math.max(18 + bladeH * 0.5, Math.min(h - bladeH * 0.5 - 2, 46)));
+          if (by + bladeH * 0.5 > h) continue;
+
+          const vg = new THREE.BoxGeometry(0.45, bladeH, bladeDepth).toNonIndexed();
+          const u0 = sIdx / 8 + 0.004, u1 = (sIdx + 1) / 8 - 0.004;
+          for (let f = 0; f < 6; f++) {
+            if (f === 0 || f === 1) remapFaceUV(vg, f, u0, 0.006, u1, 0.994); // +X / -X readable both ways
+            else remapFaceUV(vg, f, 0.002, 0.002, 0.004, 0.004);
+          }
+          vg.applyMatrix4(makeMat(bx, by, d * 0.5 + bladeDepth * 0.5 + 0.5));
+          vertSignGeos.push(vg);
+
+          // Small mounting bracket
+          darkGeos.push(placeBox(0.35, 0.35, 1.1, makeMat(bx, by + bladeH * 0.32, d * 0.5 + 0.35)));
+          darkGeos.push(placeBox(0.35, 0.35, 1.1, makeMat(bx, by - bladeH * 0.32, d * 0.5 + 0.35)));
+
+          // Ambient glow halo
+          const hp = toWorld(bx, by, d * 0.5 + bladeDepth * 0.5 + 0.8);
+          const hc = pick([0xff2e88, 0x00f0ff, 0xff9b28, 0x1affb2, 0x9b5cff]);
+          haloData.push({ x: hp.x, y: hp.y, z: hp.z, size: bladeH * 0.95, color: hc, opacity: 0.14 });
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Central Mega-Arcology Spire (Dramatic Focal Landmark)
+    // -------------------------------------------------------------------------
+    const spireRings = [];
+    {
+      // Tiered octagonal brutalist megastructure at (0, 0, 0)
+      const tiers = [
+        { r: 19.5, h: 28, y: 0, seg: 8, style: 0 },
+        { r: 15.2, h: 42, y: 28, seg: 8, style: 3 },
+        { r: 10.6, h: 48, y: 70, seg: 8, style: 0 },
+        { r: 6.4, h: 36, y: 118, seg: 8, style: 3 }
+      ];
+      for (const t of tiers) {
+        const cyl = new THREE.CylinderGeometry(t.r * 0.92, t.r, t.h, t.seg, 1, false).toNonIndexed();
+        const uv = cyl.attributes.uv;
+        for (let i = 0; i < uv.count; i++) {
+          uv.setXY(i, uv.getX(i) * 5.0, uv.getY(i) * (t.h / 28));
+        }
+        cyl.translate(0, t.y + t.h * 0.5, 0);
+        facadeGeos[t.style].push(cyl);
+
+        const cap = new THREE.CylinderGeometry(t.r * 0.98, t.r * 0.98, 1.4, t.seg);
+        cap.translate(0, t.y + t.h, 0);
+        darkGeos.push(cap);
+      }
+
+      // 8 vertical glowing cyan/magenta ribs climbing the central spire
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const col = i % 2 === 0 ? neonStripColors[0] : neonStripColors[1];
+        addNeonStrip(Math.cos(ang) * 14.8, 56, Math.sin(ang) * 14.8, 0.55, 86, 0.55, -ang, col);
+        addNeonStrip(Math.cos(ang) * 6.3, 134, Math.sin(ang) * 6.3, 0.4, 38, 0.4, -ang, neonStripColors[3]);
+      }
+
+      // Tall needle antenna piercing the night haze
+      const needle = new THREE.CylinderGeometry(0.18, 1.1, 46, 8);
+      needle.translate(0, 154 + 23, 0);
+      darkGeos.push(needle);
+      beaconPositions.push(new THREE.Vector3(0, 200.5, 0));
+
+      // Rotating translucent holographic rings around upper crown
+      const ringSpecs = [
+        { r: 22.5, tube: 0.38, y: 86, col: 0x00f0ff, tiltX: 0.14, tiltZ: 0.08, spd: 0.22 },
+        { r: 17.5, tube: 0.28, y: 108, col: 0xff2e88, tiltX: -0.18, tiltZ: 0.1, spd: -0.34 },
+        { r: 26.0, tube: 0.18, y: 66, col: 0x9b5cff, tiltX: 0.06, tiltZ: -0.12, spd: 0.14 }
+      ];
+      for (const rs of ringSpecs) {
+        const rm = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(rs.col).multiplyScalar(1.85),
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false
+        });
+        const mesh = new THREE.Mesh(new THREE.TorusGeometry(rs.r, rs.tube, 8, 72), rm);
+        mesh.position.y = rs.y;
+        mesh.rotation.x = Math.PI / 2 + rs.tiltX;
+        mesh.rotation.z = rs.tiltZ;
+        mesh.userData = { spd: rs.spd };
+        scene.add(mesh);
+        spireRings.push(mesh);
+      }
+
+      // Huge ambient atmospheric glow behind central spire
+      haloData.push({ x: 0, y: 92, z: 0, size: 118, color: 0x0088ff, opacity: 0.16 });
+      haloData.push({ x: 0, y: 54, z: 0, size: 96, color: 0xff1e78, opacity: 0.12 });
+    }
+
+    // -------------------------------------------------------------------------
+    // Populate City Rings (Clear Circular Canyon for Camera!)
+    // -------------------------------------------------------------------------
+    // Inner citadel wall (r = 25..31, facing outward toward ring canyon)
+    {
+      const count = 14;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + randRange(-0.04, 0.04);
+        const rad = randRange(26.5, 30.0);
+        const x = Math.cos(ang) * rad;
+        const z = Math.sin(ang) * rad;
+        addSkyscraper({
+          x, z,
+          nx: Math.cos(ang),
+          nz: Math.sin(ang),
+          w: randRange(9.5, 13.8),
+          d: randRange(10.0, 14.5),
+          h: randRange(52, 108),
+          style: i % 4,
+          detailTier: 2
+        });
+      }
+    }
+
+    // Outer canyon front wall (r = 81..88, facing inward toward ring canyon)
+    // Leaves 4 wide radial canyon vistas for cinematic depth
+    {
+      const count = 28;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + randRange(-0.015, 0.015);
+        // Carve 4 dramatic radial side streets aligned with road crosswalks
+        if (Math.abs(Math.sin(ang * 2.0)) < 0.085) continue;
+        const rad = randRange(82.0, 88.5);
+        const x = Math.cos(ang) * rad;
+        const z = Math.sin(ang) * rad;
+        addSkyscraper({
+          x, z,
+          nx: -Math.cos(ang),
+          nz: -Math.sin(ang),
+          w: randRange(11.5, 17.5),
+          d: randRange(12.5, 19.0),
+          h: randRange(44, 118),
+          style: Math.floor(rand() * 4),
+          detailTier: 2
+        });
+      }
+    }
+
+    // Mid outer city ring (r = 110..136)
+    {
+      const count = 34;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + randRange(-0.04, 0.04);
+        const rad = randRange(110, 136);
+        const x = Math.cos(ang) * rad;
+        const z = Math.sin(ang) * rad;
+        addSkyscraper({
+          x, z,
+          nx: -Math.cos(ang),
+          nz: -Math.sin(ang),
+          w: randRange(15, 24),
+          d: randRange(15, 24),
+          h: randRange(58, 152),
+          style: Math.floor(rand() * 4),
+          detailTier: 1
+        });
+      }
+    }
+
+    // Deep atmospheric skyline silhouette ring (r = 152..196)
+    {
+      const count = 36;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + randRange(-0.05, 0.05);
+        const rad = randRange(154, 198);
+        const x = Math.cos(ang) * rad;
+        const z = Math.sin(ang) * rad;
+        addSkyscraper({
+          x, z,
+          nx: -Math.cos(ang),
+          nz: -Math.sin(ang),
+          w: randRange(18, 30),
+          d: randRange(18, 30),
+          h: randRange(65, 185),
+          style: Math.floor(rand() * 4),
+          detailTier: 0
+        });
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // High Overhead Skybridges (strictly y >= 32, well above camera!)
+    // -------------------------------------------------------------------------
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const midR = 56.5;
+      const span = 52;
+      const y = 32 + (i % 2) * 9;
+      const q = new THREE.Quaternion().setFromAxisAngle(yAxis, -ang);
+      const m = new THREE.Matrix4().compose(
+        new THREE.Vector3(Math.cos(ang) * midR, y, Math.sin(ang) * midR),
+        q,
+        new THREE.Vector3(1, 1, 1)
+      );
+      darkGeos.push(placeBox(span, 2.2, 5.2, m));
+
+      // Glowing underside neon rails along each skybridge
+      const cA = i % 2 === 0 ? neonStripColors[0] : neonStripColors[1];
+      const railOff = 2.65;
+      const rx = -Math.sin(ang) * railOff;
+      const rz = Math.cos(ang) * railOff;
+      addNeonStrip(Math.cos(ang) * midR + rx, y + 0.5, Math.sin(ang) * midR + rz, span * 0.96, 0.32, 0.25, -ang, cA);
+      addNeonStrip(Math.cos(ang) * midR - rx, y + 0.5, Math.sin(ang) * midR - rz, span * 0.96, 0.32, 0.25, -ang, cA);
+    }
+
+    // -------------------------------------------------------------------------
+    // Curbs & Sleek Cyberpunk Street Lamps Along Ring Boulevard
+    // -------------------------------------------------------------------------
+    {
+      const curbMat = darkStructMat;
+      const innerCurb = new THREE.TorusGeometry(R_INNER_CURB + 0.4, 0.38, 6, 96);
+      innerCurb.rotateX(Math.PI / 2);
+      innerCurb.translate(0, 0.14, 0);
+      darkGeos.push(innerCurb);
+
+      const outerCurb = new THREE.TorusGeometry(R_OUTER_CURB - 0.4, 0.38, 6, 128);
+      outerCurb.rotateX(Math.PI / 2);
+      outerCurb.translate(0, 0.14, 0);
+      darkGeos.push(outerCurb);
+
+      const lampCount = 24;
+      for (let i = 0; i < lampCount; i++) {
+        const ang = (i / lampCount) * Math.PI * 2;
+        const isAmber = i % 2 === 1;
+        const col = isAmber ? neonStripColors[2] : neonStripColors[0];
+        const haloCol = isAmber ? 0xff9b28 : 0x00f0ff;
+
+        for (const side of [-1, 1]) {
+          const rad = side === -1 ? R_INNER_CURB - 0.5 : R_OUTER_CURB + 0.5;
+          const dir = -side; // lean over road
+          const lx = Math.cos(ang) * rad;
+          const lz = Math.sin(ang) * rad;
+          const rotY = Math.atan2(Math.cos(ang) * dir, Math.sin(ang) * dir);
+
+          // Pole
+          const pole = new THREE.CylinderGeometry(0.11, 0.16, 8.6, 5);
+          pole.translate(0, 4.3, 0);
+          pole.applyMatrix4(new THREE.Matrix4().compose(
+            new THREE.Vector3(lx, 0, lz),
+            new THREE.Quaternion(),
+            new THREE.Vector3(1, 1, 1)
+          ));
+          darkGeos.push(pole);
+
+          // Cantilever arm
+          const arm = new THREE.BoxGeometry(0.18, 0.18, 3.0);
+          arm.translate(0, 8.55, 1.35);
+          arm.applyMatrix4(new THREE.Matrix4().compose(
+            new THREE.Vector3(lx, 0, lz),
+            new THREE.Quaternion().setFromAxisAngle(yAxis, rotY),
+            new THREE.Vector3(1, 1, 1)
+          ));
+          darkGeos.push(arm);
+
+          // Glowing luminaire strip
+          const gx = lx + Math.cos(ang) * dir * 2.15;
+          const gz = lz + Math.sin(ang) * dir * 2.15;
+          addNeonStrip(gx, 8.42, gz, 0.34, 0.18, 1.45, rotY, col);
+          haloData.push({ x: gx, y: 8.35, z: gz, size: 7.2, color: haloCol, opacity: 0.42 });
+        }
+      }
+      void curbMat;
+    }
+
+    // Build merged city meshes (just a handful of draw calls!)
+    for (let s = 0; s < 4; s++) {
+      if (facadeGeos[s].length === 0) continue;
+      const mesh = new THREE.Mesh(mergeGeos(facadeGeos[s]), facadeMats[s]);
+      scene.add(mesh);
+    }
+    if (darkGeos.length > 0) {
+      scene.add(new THREE.Mesh(mergeGeos(darkGeos), darkStructMat));
+    }
+    if (vertSignGeos.length > 0) {
+      const m = new THREE.Mesh(mergeGeos(vertSignGeos), neonVertMat);
+      scene.add(m);
+    }
+    if (horizSignGeos.length > 0) {
+      const m = new THREE.Mesh(mergeGeos(horizSignGeos), neonHorizMat);
+      scene.add(m);
+    }
+
+    // Instanced neon edge strips
+    if (neonStripMatrices.length > 0) {
+      const stripGeo = new THREE.BoxGeometry(1, 1, 1);
+      const stripMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const stripInst = new THREE.InstancedMesh(stripGeo, stripMat, neonStripMatrices.length);
+      for (let i = 0; i < neonStripMatrices.length; i++) {
+        stripInst.setMatrixAt(i, neonStripMatrices[i]);
+        stripInst.setColorAt(i, neonStripColorsArr[i]);
+      }
+      stripInst.instanceMatrix.needsUpdate = true;
+      stripInst.instanceColor.needsUpdate = true;
+      scene.add(stripInst);
+    }
+
+    // -------------------------------------------------------------------------
+    // Floating Translucent Holographic Billboards
+    // -------------------------------------------------------------------------
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + 0.36;
+      const rad = 38.6;
+      const hY = 48 + (i % 2) * 14;
+      const col = i % 2 === 0 ? 0x00f0ff : 0xff2e88;
+      const holoMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        fog: false,
+        uniforms: {
+          uMap: { value: neonHorizTex },
+          uTime: { value: 0 },
+          uTint: { value: new THREE.Color(col) },
+          uPhase: { value: i * 1.7 }
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying float vDist;
+          void main() {
+            vUv = uv;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vDist = length(wp.xyz - cameraPosition);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform sampler2D uMap;
+          uniform float uTime;
+          uniform vec3 uTint;
+          uniform float uPhase;
+          varying vec2 vUv;
+          varying float vDist;
+          void main() {
+            vec3 tex = texture2D(uMap, vUv).rgb;
+            float scan = 0.72 + 0.28 * sin(vUv.y * 120.0 - uTime * 8.0);
+            float flicker = 0.88 + 0.12 * sin(uTime * 19.0 + uPhase) * sin(uTime * 4.7 + uPhase);
+            float edge = smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x)
+                       * smoothstep(0.0, 0.1, vUv.y) * smoothstep(1.0, 0.9, vUv.y);
+            float fade = exp(-pow(vDist * 0.0055, 2.0));
+            vec3 col = mix(tex, uTint, 0.35) * scan * flicker * 0.85 * edge * fade;
+            gl_FragColor = vec4(col, 0.55);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `
+      });
+      const pg = new THREE.PlaneGeometry(22, 11);
+      const colIdx = i % 2;
+      const rowIdx = i % 4;
+      const uv = pg.attributes.uv;
+      for (let k = 0; k < uv.count; k++) {
+        uv.setXY(
+          k,
+          colIdx / 2 + uv.getX(k) * 0.49,
+          (3 - rowIdx) / 4 + uv.getY(k) * 0.24
+        );
+      }
+      const mesh = new THREE.Mesh(pg, holoMat);
+      mesh.position.set(Math.cos(ang) * rad, hY, Math.sin(ang) * rad);
+      mesh.rotation.y = Math.atan2(Math.cos(ang), Math.sin(ang));
+      mesh.userData = { baseY: hY, phase: i * 1.4, mat: holoMat };
+      scene.add(mesh);
+      flickerSigns.push(mesh);
+    }
+
+    // -------------------------------------------------------------------------
+    // Blinking Red Aviation Beacons
+    // -------------------------------------------------------------------------
+    const beaconSprites = [];
+    {
+      const dotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.22, 0.18), fog: false });
+      const dotInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.42, 6, 6), dotMat, beaconPositions.length);
+      beaconPositions.forEach((p, i) => {
+        tmpMat.makeTranslation(p.x, p.y, p.z);
+        dotInst.setMatrixAt(i, tmpMat);
+
+        const sm = new THREE.SpriteMaterial({
+          map: glowTex,
+          color: new THREE.Color(0xff2a20),
+          transparent: true,
+          opacity: 0.8,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false
+        });
+        const sp = new THREE.Sprite(sm);
+        sp.position.copy(p);
+        sp.scale.set(9.5, 9.5, 1);
+        sp.userData = { phase: rand() * Math.PI * 2, speed: randRange(1.4, 2.3) };
+        scene.add(sp);
+        beaconSprites.push(sp);
+      });
+      dotInst.instanceMatrix.needsUpdate = true;
+      scene.add(dotInst);
+    }
+
+    // -------------------------------------------------------------------------
+    // Soft Additive Neon Glow Halos (Lightweight Cinema Bloom Substitute)
+    // -------------------------------------------------------------------------
+    for (const h of haloData) {
+      const mat = new THREE.SpriteMaterial({
+        map: glowTex,
+        color: new THREE.Color(h.color),
+        transparent: true,
+        opacity: h.opacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false
+      });
+      const sp = new THREE.Sprite(mat);
+      sp.position.set(h.x, h.y, h.z);
+      sp.scale.set(h.size, h.size, 1);
+      scene.add(sp);
+    }
+
+    // -------------------------------------------------------------------------
+    // Volumetric Sweeping Searchlight Beams (From Central Spire & Rooftops)
+    // -------------------------------------------------------------------------
+    const searchlights = [];
+    {
+      const beamSpecs = [
+        { x: 0, y: 120, z: 0, len: 185, rTop: 22, rBot: 2.2, col: 0x00e5ff, phase: 0.0, spd: 0.24 },
+        { x: 0, y: 120, z: 0, len: 175, rTop: 19, rBot: 2.0, col: 0xff2e88, phase: 2.1, spd: -0.21 },
+        { x: 24, y: 68, z: -20, len: 140, rTop: 16, rBot: 1.8, col: 0x45c8ff, phase: 1.0, spd: 0.19 },
+        { x: -26, y: 74, z: 18, len: 145, rTop: 17, rBot: 1.8, col: 0xa25cff, phase: 3.4, spd: -0.17 }
+      ];
+      for (const b of beamSpecs) {
+        const geo = new THREE.CylinderGeometry(b.rTop, b.rBot, b.len, 18, 1, true);
+        geo.translate(0, b.len * 0.5, 0);
+        const mat = new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          fog: false,
+          uniforms: {
+            uColor: { value: new THREE.Color(b.col) }
+          },
+          vertexShader: /* glsl */ `
+            varying vec2 vUv;
+            varying vec3 vNorm;
+            varying vec3 vView;
+            void main() {
+              vUv = uv;
+              vec4 wp = modelMatrix * vec4(position, 1.0);
+              vNorm = normalize(mat3(modelMatrix) * normal);
+              vView = normalize(cameraPosition - wp.xyz);
+              gl_Position = projectionMatrix * viewMatrix * wp;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform vec3 uColor;
+            varying vec2 vUv;
+            varying vec3 vNorm;
+            varying vec3 vView;
+            void main() {
+              float edge = pow(abs(dot(vNorm, vView)), 2.2);
+              float vert = smoothstep(0.0, 0.08, vUv.y) * pow(1.0 - vUv.y, 1.9);
+              float alpha = edge * vert * 0.19;
+              gl_FragColor = vec4(uColor * alpha, 1.0);
+              #include <tonemapping_fragment>
+              #include <colorspace_fragment>
+            }
+          `
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(b.x, b.y, b.z);
+        mesh.userData = { phase: b.phase, spd: b.spd };
+        scene.add(mesh);
+        searchlights.push(mesh);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Street-Level Rising Steam Wisps
+    // -------------------------------------------------------------------------
+    const steamGroup = new THREE.Group();
+    const steamParticles = [];
+    {
+      for (let i = 0; i < 20; i++) {
+        const ang = (i / 20) * Math.PI * 2 + randRange(-0.1, 0.1);
+        const rad = i % 2 === 0 ? R_INNER_CURB + 0.8 : R_OUTER_CURB - 0.8;
+        const sm = new THREE.SpriteMaterial({
+          map: steamTex,
+          color: new THREE.Color(i % 3 === 0 ? 0x55d8ff : (i % 3 === 1 ? 0xff70b5 : 0x9fcfff)),
+          transparent: true,
+          opacity: 0.24,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false
+        });
+        const sp = new THREE.Sprite(sm);
+        const basePos = new THREE.Vector3(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+        sp.position.copy(basePos);
+        sp.userData = {
+          basePos,
+          phase: rand() * 10.0,
+          speed: randRange(0.16, 0.28),
+          baseScale: randRange(7.5, 13.0)
+        };
+        steamGroup.add(sp);
+        steamParticles.push(sp);
+      }
+      scene.add(steamGroup);
+    }
+
+    // -------------------------------------------------------------------------
+    // Flying Cars (Spinners) + Single-Draw-Call GPU Curved Light Trails
+    // -------------------------------------------------------------------------
+    const CAR_COUNT = 42;
+    const cars = [];
+    {
+      const lanes = [
+        { r: 44.5, y: 26.0, dir:  1, spd: 0.34, count: 6 },
+        { r: 50.5, y: 31.5, dir: -1, spd: 0.38, count: 6 },
+        { r: 56.5, y: 44.0, dir:  1, spd: 0.28, count: 6 },
+        { r: 62.5, y: 36.0, dir: -1, spd: 0.31, count: 6 },
+        { r: 68.5, y: 52.0, dir:  1, spd: 0.24, count: 6 },
+        { r: 37.5, y: 60.0, dir: -1, spd: 0.32, count: 6 },
+        { r: 74.0, y: 68.0, dir:  1, spd: 0.22, count: 6 }
+      ];
+      for (const lane of lanes) {
+        for (let i = 0; i < lane.count; i++) {
+          cars.push({
+            radius: lane.r + randRange(-1.8, 1.8),
+            baseY: lane.y + randRange(-3.2, 3.2),
+            dir: lane.dir,
+            speed: lane.spd * randRange(0.84, 1.22),
+            phase: (i / lane.count) * Math.PI * 2 + randRange(-0.22, 0.22),
+            bobFreq: randRange(1.5, 3.5),
+            bobPhase: rand() * Math.PI * 2,
+            bobAmp: randRange(0.6, 1.8),
+            tailColor: rand() < 0.72 ? new THREE.Color(0xff1e56) : new THREE.Color(0xff38b8),
+            headColor: rand() < 0.7 ? new THREE.Color(0x88f4ff) : new THREE.Color(0xfff0cc)
+          });
+        }
+      }
+    }
+
+    // Instanced car bodies (chassis + canopy + headlights + taillights = 4 draw calls)
+    const carBodyInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1.75, 0.62, 4.1),
+      new THREE.MeshStandardMaterial({ color: 0x101828, metalness: 0.85, roughness: 0.28 }),
+      CAR_COUNT
+    );
+    const carCabinInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1.28, 0.36, 1.9),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x30a6e0) }),
+      CAR_COUNT
+    );
+    const carHeadInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1.52, 0.16, 0.22),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }),
+      CAR_COUNT
+    );
+    const carTailInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1.58, 0.2, 0.24),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }),
+      CAR_COUNT
+    );
+
+    cars.forEach((c, i) => {
+      carHeadInst.setColorAt(i, c.headColor.clone().multiplyScalar(2.4));
+      carTailInst.setColorAt(i, c.tailColor.clone().multiplyScalar(2.8));
+    });
+    carHeadInst.instanceColor.needsUpdate = true;
+    carTailInst.instanceColor.needsUpdate = true;
+    scene.add(carBodyInst, carCabinInst, carHeadInst, carTailInst);
+
+    // Single-draw-call GPU ribbon trails (twin glowing tails + twin thin wing cyan traces)
+    {
+      const SEG = 26;
+      const RIBBONS_PER_CAR = 2;
+      const totalRibbons = CAR_COUNT * RIBBONS_PER_CAR;
+      const vertsPerRibbon = (SEG + 1) * 2;
+      const trisPerRibbon = SEG * 2;
+      const totalVerts = totalRibbons * vertsPerRibbon;
+      const totalIdx = totalRibbons * trisPerRibbon * 3;
+
+      const posDummy = new Float32Array(totalVerts * 3);
+      const aProgress = new Float32Array(totalVerts);
+      const aSide = new Float32Array(totalVerts);
+      const aP1 = new Float32Array(totalVerts * 4);
+      const aP2 = new Float32Array(totalVerts * 4);
+      const aP3 = new Float32Array(totalVerts * 4);
+      const aCol = new Float32Array(totalVerts * 3);
+      const indices = new Uint32Array(totalIdx);
+
+      let vIdx = 0;
+      let iIdx = 0;
+
+      for (let ci = 0; ci < CAR_COUNT; ci++) {
+        const c = cars[ci];
+        for (let r = 0; r < RIBBONS_PER_CAR; r++) {
+          const baseV = vIdx;
+          const radialOff = r === 0 ? -0.64 : 0.64;
+          const trailArc = randRange(0.28, 0.56) * (56.0 / c.radius);
+          const width = 0.28;
+          const col = c.tailColor;
+
+          for (let s = 0; s <= SEG; s++) {
+            const p = s / SEG;
+            for (const side of [-1, 1]) {
+              aProgress[vIdx] = p;
+              aSide[vIdx] = side;
+              aP1[vIdx * 4 + 0] = c.radius;
+              aP1[vIdx * 4 + 1] = c.baseY;
+              aP1[vIdx * 4 + 2] = c.speed * c.dir;
+              aP1[vIdx * 4 + 3] = c.phase;
+
+              aP2[vIdx * 4 + 0] = radialOff;
+              aP2[vIdx * 4 + 1] = -0.02;
+              aP2[vIdx * 4 + 2] = trailArc;
+              aP2[vIdx * 4 + 3] = width;
+
+              aP3[vIdx * 4 + 0] = c.bobFreq;
+              aP3[vIdx * 4 + 1] = c.bobPhase;
+              aP3[vIdx * 4 + 2] = c.bobAmp;
+              aP3[vIdx * 4 + 3] = c.dir;
+
+              aCol[vIdx * 3 + 0] = col.r;
+              aCol[vIdx * 3 + 1] = col.g;
+              aCol[vIdx * 3 + 2] = col.b;
+              vIdx++;
+            }
+          }
+          for (let s = 0; s < SEG; s++) {
+            const v0 = baseV + s * 2;
+            indices[iIdx++] = v0;
+            indices[iIdx++] = v0 + 1;
+            indices[iIdx++] = v0 + 2;
+            indices[iIdx++] = v0 + 1;
+            indices[iIdx++] = v0 + 3;
+            indices[iIdx++] = v0 + 2;
+          }
+        }
+      }
+
+      const trailGeo = new THREE.BufferGeometry();
+      trailGeo.setAttribute('position', new THREE.BufferAttribute(posDummy, 3));
+      trailGeo.setAttribute('aProgress', new THREE.BufferAttribute(aProgress, 1));
+      trailGeo.setAttribute('aSide', new THREE.BufferAttribute(aSide, 1));
+      trailGeo.setAttribute('aP1', new THREE.BufferAttribute(aP1, 4));
+      trailGeo.setAttribute('aP2', new THREE.BufferAttribute(aP2, 4));
+      trailGeo.setAttribute('aP3', new THREE.BufferAttribute(aP3, 4));
+      trailGeo.setAttribute('aCol', new THREE.BufferAttribute(aCol, 3));
+      trailGeo.setIndex(new THREE.BufferAttribute(indices, 1));
+
+      const trailMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        fog: false,
+        uniforms: {
+          uTime: { value: 0 },
+          uFogDensity: { value: FOG_DENSITY }
+        },
+        vertexShader: /* glsl */ `
+          attribute float aProgress;
+          attribute float aSide;
+          attribute vec4 aP1; // radius, baseY, speed*dir, phase
+          attribute vec4 aP2; // radialOff, yOff, trailArc, width
+          attribute vec4 aP3; // bobFreq, bobPhase, bobAmp, dir
+          attribute vec3 aCol;
+
+          uniform float uTime;
+          varying float vProgress;
+          varying float vSide;
+          varying vec3 vCol;
+          varying float vDist;
+
+          void main() {
+            float dir = aP3.w;
+            float curTheta = aP1.z * uTime + aP1.w;
+            float backOff = 2.05 / aP1.x; // starts precisely at car taillights
+            float theta = curTheta - dir * (backOff + aProgress * aP2.z);
+            float r = aP1.x + aP2.x;
+            float y = aP1.y + sin(theta * aP3.x + aP3.y) * aP3.z + aP2.y;
+
+            vec3 pos = vec3(cos(theta) * r, y, sin(theta) * r);
+            vec3 tangent = normalize(vec3(-sin(theta), 0.0, cos(theta)));
+            vec3 toCam = normalize(cameraPosition - pos);
+            vec3 c = cross(tangent, toCam);
+            float cl = length(c);
+            vec3 sideDir = cl > 0.001 ? c / cl : vec3(0.0, 1.0, 0.0);
+
+            float w = aP2.w * (1.0 - aProgress * 0.68);
+            pos += sideDir * (aSide * w);
+
+            vProgress = aProgress;
+            vSide = aSide;
+            vCol = aCol;
+            vDist = length(cameraPosition - pos);
+            gl_Position = projectionMatrix * viewMatrix * vec4(pos, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uFogDensity;
+          varying float vProgress;
+          varying float vSide;
+          varying vec3 vCol;
+          varying float vDist;
+
+          void main() {
+            float across = pow(max(0.0, 1.0 - abs(vSide)), 1.45);
+            float along = pow(1.0 - vProgress, 1.85);
+            vec3 core = mix(vec3(1.0, 0.92, 0.86), vCol, smoothstep(0.0, 0.22, vProgress));
+            float fogFade = exp(-(uFogDensity * vDist) * (uFogDensity * vDist) * 0.65);
+            float intensity = across * along * 2.15 * fogFade;
+            gl_FragColor = vec4(core * intensity, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `
+      });
+
+      const trailMesh = new THREE.Mesh(trailGeo, trailMat);
+      trailMesh.frustumCulled = false;
+      trailMesh.userData = { mat: trailMat };
+      scene.add(trailMesh);
+      cars.trailMat = trailMat;
+    }
+
+    // -------------------------------------------------------------------------
+    // GPU Falling Rain (Seamless Box Around Camera, Zero CPU Cost)
+    // -------------------------------------------------------------------------
+    const RAIN_COUNT = 2600;
+    const rainMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uCamPos: { value: new THREE.Vector3() },
+        uBox: { value: new THREE.Vector3(88, 48, 88) }
+      },
+      vertexShader: /* glsl */ `
+        attribute float aEnd;
+        attribute float aSpeed;
+        uniform float uTime;
+        uniform vec3 uCamPos;
+        uniform vec3 uBox;
+        varying float vAlpha;
+
+        void main() {
+          vec3 p = position;
+          p.y -= uTime * aSpeed;
+          p.x -= uTime * aSpeed * 0.08; // gentle cyberpunk crosswind
+
+          vec3 halfB = uBox * 0.5;
+          p = mod(p - uCamPos + halfB, uBox) - halfB + uCamPos;
+
+          // Stretch streak downward along wind vector
+          float len = 1.65 * aEnd;
+          p.y -= len;
+          p.x -= len * 0.08;
+
+          float dist = length(p - uCamPos);
+          float nearFade = smoothstep(2.0, 9.0, dist);
+          float farFade = smoothstep(46.0, 18.0, dist);
+          vAlpha = nearFade * farFade * (aEnd > 0.5 ? 0.28 : 0.04);
+
+          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying float vAlpha;
+        void main() {
+          vec3 col = vec3(0.46, 0.72, 0.96) * vAlpha;
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `
+    });
+    const rainMesh = (() => {
+      const pos = new Float32Array(RAIN_COUNT * 2 * 3);
+      const end = new Float32Array(RAIN_COUNT * 2);
+      const spd = new Float32Array(RAIN_COUNT * 2);
+      for (let i = 0; i < RAIN_COUNT; i++) {
+        const rx = (rand() - 0.5) * 88;
+        const ry = (rand() - 0.5) * 48;
+        const rz = (rand() - 0.5) * 88;
+        const rs = randRange(34, 52);
+        const i0 = i * 2;
+        pos[i0 * 3] = rx; pos[i0 * 3 + 1] = ry; pos[i0 * 3 + 2] = rz;
+        pos[(i0 + 1) * 3] = rx; pos[(i0 + 1) * 3 + 1] = ry; pos[(i0 + 1) * 3 + 2] = rz;
+        end[i0] = 0.0; end[i0 + 1] = 1.0;
+        spd[i0] = rs; spd[i0 + 1] = rs;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('aEnd', new THREE.BufferAttribute(end, 1));
+      g.setAttribute('aSpeed', new THREE.BufferAttribute(spd, 1));
+      const m = new THREE.LineSegments(g, rainMat);
+      m.frustumCulled = false;
+      return m;
+    })();
+    scene.add(rainMesh);
+
+    // -------------------------------------------------------------------------
+    // Interactive Camera Controls (Subtle & Safe Inside Canyon Corridor)
+    // -------------------------------------------------------------------------
+    let orbitPaused = false;
+    let orbitTime = 0;
+    let isDragging = false;
+    let lastX = 0, lastY = 0;
+    let targetYawOffset = 0, yawOffset = 0;
+    let targetPitchOffset = 0, pitchOffset = 0;
+    let targetRadiusOffset = 0, radiusOffset = 0;
+
+    canvas.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => { isDragging = false; });
+    window.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      targetYawOffset = THREE.MathUtils.clamp(targetYawOffset - dx * 0.0028, -0.55, 0.55);
+      targetPitchOffset = THREE.MathUtils.clamp(targetPitchOffset - dy * 0.012, -3.5, 4.8);
+    });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      targetRadiusOffset = THREE.MathUtils.clamp(targetRadiusOffset + e.deltaY * 0.014, -7.5, 7.5);
+    }, { passive: false });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        orbitPaused = !orbitPaused;
+        hudStatusEl.textContent = orbitPaused ? 'ORBIT PAUSED · 03:41' : 'ORBIT AUTO · 03:41';
+      } else if (e.code === 'KeyR') {
+        targetYawOffset = 0;
+        targetPitchOffset = 0;
+        targetRadiusOffset = 0;
+      }
+    });
+
+    // Resize handler keeping drawing buffer + reflection RT crisp
+    function handleResize() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(getDPR());
+      renderer.setSize(w, h, false);
+      renderer.getDrawingBufferSize(drawSize);
+      roadMat.uniforms.uResolution.value.copy(drawSize);
+      reflRT.setSize(
+        Math.max(2, Math.floor(drawSize.x * 0.5)),
+        Math.max(2, Math.floor(drawSize.y * 0.5))
+      );
+    }
+    window.addEventListener('resize', handleResize);
+
+    // -------------------------------------------------------------------------
+    // Main Animation Loop (Locked 60 fps Target)
+    // -------------------------------------------------------------------------
+    let prevTime = performance.now();
+    let elapsed = 0;
+
+    const camDir = new THREE.Vector3();
+    const lookTarget = new THREE.Vector3();
+    const carDummy = new THREE.Object3D();
+    const subDummy = new THREE.Object3D();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min((now - prevTime) * 0.001, 0.05);
+      prevTime = now;
+      elapsed += dt;
+      if (!orbitPaused) orbitTime += dt;
+
+      // Smoothly damp interactive offsets
+      const damp = 1 - Math.exp(-dt * 5.0);
+      yawOffset += (targetYawOffset - yawOffset) * damp;
+      pitchOffset += (targetPitchOffset - pitchOffset) * damp;
+      radiusOffset += (targetRadiusOffset - radiusOffset) * damp;
+
+      // Smooth circular camera flight strictly inside the clear neon canyon
+      const theta = orbitTime * 0.052 + 0.4;
+      const camR = THREE.MathUtils.clamp(
+        R_PATH + Math.sin(orbitTime * 0.17) * 3.1 + radiusOffset,
+        46.5, 65.5
+      );
+      const camY = THREE.MathUtils.clamp(
+        13.2 + Math.sin(orbitTime * 0.13) * 4.0 + Math.cos(orbitTime * 0.21) * 0.9 + pitchOffset * 0.7,
+        8.2, 20.8
+      );
+      camera.position.set(Math.cos(theta) * camR, camY, Math.sin(theta) * camR);
+      camera.up.set(0, 1, 0);
+
+      // Look ahead along the curve, angled subtly inward to frame the central spire
+      const lookAng = theta + 0.36 + yawOffset;
+      const lookR = R_PATH - 15.5 + Math.sin(orbitTime * 0.11) * 4.5;
+      const lookY = 18.0 + Math.sin(orbitTime * 0.15) * 4.2 + pitchOffset * 1.4;
+      camera.lookAt(Math.cos(lookAng) * lookR, lookY, Math.sin(lookAng) * lookR);
+
+      // Keep sky dome centered on camera
+      skyDome.position.copy(camera.position);
+
+      // Update uniforms
+      skyMat.uniforms.uTime.value = elapsed;
+      roadMat.uniforms.uTime.value = elapsed;
+      rainMat.uniforms.uTime.value = elapsed;
+      rainMat.uniforms.uCamPos.value.copy(camera.position);
+      cars.trailMat.uniforms.uTime.value = elapsed;
+
+      // Update instanced flying cars to match GPU trails mathematically
+      for (let i = 0; i < CAR_COUNT; i++) {
+        const c = cars[i];
+        const tA = c.dir * c.speed * elapsed + c.phase;
+        const x = Math.cos(tA) * c.radius;
+        const z = Math.sin(tA) * c.radius;
+        const y = c.baseY + Math.sin(tA * c.bobFreq + c.bobPhase) * c.bobAmp;
+
+        const fx = -Math.sin(tA) * c.dir;
+        const fz = Math.cos(tA) * c.dir;
+        const fy = Math.cos(tA * c.bobFreq + c.bobPhase) * c.bobAmp * c.bobFreq * c.dir / c.radius;
+
+        carDummy.position.set(x, y, z);
+        carDummy.lookAt(x + fx, y + fy, z + fz);
+        carDummy.updateMatrix();
+        carBodyInst.setMatrixAt(i, carDummy.matrix);
+
+        subDummy.position.set(0, 0.42, 0.18);
+        subDummy.updateMatrix();
+        tmpMat.multiplyMatrices(carDummy.matrix, subDummy.matrix);
+        carCabinInst.setMatrixAt(i, tmpMat);
+
+        subDummy.position.set(0, 0.0, 2.02);
+        subDummy.updateMatrix();
+        tmpMat.multiplyMatrices(carDummy.matrix, subDummy.matrix);
+        carHeadInst.setMatrixAt(i, tmpMat);
+
+        subDummy.position.set(0, -0.02, -2.02);
+        subDummy.updateMatrix();
+        tmpMat.multiplyMatrices(carDummy.matrix, subDummy.matrix);
+        carTailInst.setMatrixAt(i, tmpMat);
+      }
+      carBodyInst.instanceMatrix.needsUpdate = true;
+      carCabinInst.instanceMatrix.needsUpdate = true;
+      carHeadInst.instanceMatrix.needsUpdate = true;
+      carTailInst.instanceMatrix.needsUpdate = true;
+
+      // Rotate central holographic rings
+      for (const r of spireRings) {
+        r.rotation.z += dt * r.userData.spd;
+      }
+
+      // Bob & pulse holographic billboards
+      for (const h of flickerSigns) {
+        h.position.y = h.userData.baseY + Math.sin(elapsed * 0.9 + h.userData.phase) * 0.65;
+        h.userData.mat.uniforms.uTime.value = elapsed;
+      }
+
+      // Sweeping searchlight cones
+      for (const sl of searchlights) {
+        const a = elapsed * sl.userData.spd + sl.userData.phase;
+        sl.rotation.x = Math.sin(a) * 0.38;
+        sl.rotation.z = Math.cos(a * 0.78) * 0.34;
+      }
+
+      // Pulsing red rooftop beacons
+      for (const sp of beaconSprites) {
+        const p = Math.sin(elapsed * sp.userData.speed + sp.userData.phase);
+        const on = Math.pow(Math.max(0, p), 3.0);
+        sp.material.opacity = 0.08 + on * 0.85;
+        const sc = 6.5 + on * 5.2;
+        sp.scale.set(sc, sc, 1);
+      }
+
+      // Rising street steam wisps
+      for (const sp of steamParticles) {
+        const ph = (elapsed * sp.userData.speed + sp.userData.phase) % 1.0;
+        sp.position.set(
+          sp.userData.basePos.x + Math.sin(elapsed * 0.4 + sp.userData.phase) * 1.4,
+          0.9 + ph * 8.5,
+          sp.userData.basePos.z + Math.cos(elapsed * 0.35 + sp.userData.phase) * 1.4
+        );
+        const sc = sp.userData.baseScale * (0.65 + ph * 0.9);
+        sp.scale.set(sc, sc * 0.85, 1);
+        sp.material.opacity = Math.sin(ph * Math.PI) * 0.22;
+      }
+
+      // -----------------------------------------------------------------------
+      // Pass 1: Planar Reflection Render (Mirror Camera Across y = 0)
+      // -----------------------------------------------------------------------
+      camera.getWorldDirection(camDir);
+      lookTarget.copy(camera.position).addScaledVector(camDir, 100);
+      reflCamera.fov = camera.fov;
+      reflCamera.aspect = camera.aspect;
+      reflCamera.near = camera.near;
+      reflCamera.far = camera.far;
+      reflCamera.updateProjectionMatrix();
+      reflCamera.position.set(camera.position.x, -camera.position.y, camera.position.z);
+      reflCamera.up.set(0, 1, 0);
+      reflCamera.lookAt(lookTarget.x, -lookTarget.y, lookTarget.z);
+
+      groundMesh.visible = false;
+      rainMesh.visible = false;
+      steamGroup.visible = false;
+      renderer.clippingPlanes = [clipPlane];
+      renderer.setRenderTarget(reflRT);
+      renderer.clear();
+      renderer.render(scene, reflCamera);
+
+      // -----------------------------------------------------------------------
+      // Pass 2: Main Cinematic Render
+      // -----------------------------------------------------------------------
+      renderer.clippingPlanes = [];
+      renderer.setRenderTarget(null);
+      groundMesh.visible = true;
+      rainMesh.visible = true;
+      steamGroup.visible = true;
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

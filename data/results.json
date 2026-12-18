@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-12",
+  "updated": "2026-12-19",
   "reference": "anthropic/claude-opus-5.5",
   "models": [
     {
@@ -333,73 +333,6 @@
       "duel": null
     },
     {
-      "id": "google/gemini-4-hydrogen",
-      "name": "Gemini 4 Hydrogen",
-      "complete": true,
-      "tasks": {
-        "пальцы": 10.0,
-        "портрет": 7.0,
-        "заставка": 9.0,
-        "3d-сцена": 2.0
-      },
-      "task_usage": {
-        "пальцы": {
-          "runs": 5,
-          "tokens_in": 5875,
-          "tokens_out": 1315,
-          "tokens_total": 7190,
-          "cost": 0.018675,
-          "estimated": false
-        },
-        "портрет": {
-          "runs": 1,
-          "tokens_in": 1278,
-          "tokens_out": 37498,
-          "tokens_total": 38776,
-          "cost": 0.283152,
-          "estimated": false
-        },
-        "заставка": {
-          "runs": 1,
-          "tokens_in": 250,
-          "tokens_out": 13406,
-          "tokens_total": 13656,
-          "cost": 0.10092,
-          "estimated": false
-        },
-        "3d-сцена": {
-          "runs": 1,
-          "tokens_in": 252,
-          "tokens_out": 35502,
-          "tokens_total": 35754,
-          "cost": 0.266643,
-          "estimated": false
-        }
-      },
-      "works": {
-        "заставка": {
-          "url": "works/google/gemini-4-hydrogen/intro.html"
-        },
-        "3d-сцена": {
-          "url": "works/google/gemini-4-hydrogen/city.html"
-        },
-        "портрет": {
-          "url": "works/google/gemini-4-hydrogen/portrait.svg"
-        }
-      },
-      "quality": 7.0,
-      "efficiency": 8.11976410811817,
-      "total": 73.3592923243545,
-      "price": 0.66939,
-      "calls": 8,
-      "seconds": 566.1,
-      "tokens_out": 87721,
-      "fingers": 5,
-      "correct": 5,
-      "last": "2026-11-12",
-      "duel": null
-    },
-    {
       "id": "openai/gpt-6.2-astra",
       "name": "GPT-6.2 Astra",
       "complete": true,
@@ -607,6 +540,143 @@
       }
     },
     {
+      "id": "google/gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen",
+      "complete": true,
+      "tasks": {
+        "пальцы": 10.0,
+        "портрет": 7.0,
+        "заставка": 5.0,
+        "3d-сцена": 4.0
+      },
+      "task_usage": {
+        "пальцы": {
+          "runs": 5,
+          "tokens_in": 75019,
+          "tokens_out": 4597,
+          "tokens_total": 79616,
+          "cost": 0.082970775,
+          "estimated": true
+        },
+        "портрет": {
+          "runs": 1,
+          "tokens_in": 15155,
+          "tokens_out": 67148,
+          "tokens_total": 82303,
+          "cost": 0.513527475,
+          "estimated": true
+        },
+        "заставка": {
+          "runs": 1,
+          "tokens_in": 11398,
+          "tokens_out": 15190,
+          "tokens_total": 26588,
+          "cost": 0.131022,
+          "estimated": true
+        },
+        "3d-сцена": {
+          "runs": 1,
+          "tokens_in": 11409,
+          "tokens_out": 38932,
+          "tokens_total": 50341,
+          "cost": 0.3091035,
+          "estimated": true
+        }
+      },
+      "works": {
+        "заставка": {
+          "url": "works/google/gemini-4-hydrogen/intro.html"
+        },
+        "3d-сцена": {
+          "url": "works/google/gemini-4-hydrogen/city.html"
+        },
+        "портрет": {
+          "url": "works/google/gemini-4-hydrogen/portrait.svg"
+        }
+      },
+      "quality": 6.5,
+      "efficiency": 6.716731714213199,
+      "total": 65.65019514263959,
+      "price": 1.03662375,
+      "calls": 8,
+      "seconds": 474.8393378749897,
+      "tokens_out": 125867,
+      "fingers": 5,
+      "correct": 5,
+      "last": "2026-12-19",
+      "duel": null,
+      "via": "antigravity-cli",
+      "reasoning_effort": "high",
+      "previous_run": {
+        "id": "google/gemini-4-hydrogen",
+        "name": "Gemini 4 Hydrogen",
+        "complete": true,
+        "tasks": {
+          "пальцы": 10.0,
+          "портрет": 7.0,
+          "заставка": 9.0,
+          "3d-сцена": 2.0
+        },
+        "task_usage": {
+          "пальцы": {
+            "runs": 5,
+            "tokens_in": 5875,
+            "tokens_out": 1315,
+            "tokens_total": 7190,
+            "cost": 0.018675,
+            "estimated": false
+          },
+          "портрет": {
+            "runs": 1,
+            "tokens_in": 1278,
+            "tokens_out": 37498,
+            "tokens_total": 38776,
+            "cost": 0.283152,
+            "estimated": false
+          },
+          "заставка": {
+            "runs": 1,
+            "tokens_in": 250,
+            "tokens_out": 13406,
+            "tokens_total": 13656,
+            "cost": 0.10092,
+            "estimated": false
+          },
+          "3d-сцена": {
+            "runs": 1,
+            "tokens_in": 252,
+            "tokens_out": 35502,
+            "tokens_total": 35754,
+            "cost": 0.266643,
+            "estimated": false
+          }
+        },
+        "works": {
+          "заставка": {
+            "url": "works/google/gemini-4-hydrogen/2026-11-12/intro.html"
+          },
+          "3d-сцена": {
+            "url": "works/google/gemini-4-hydrogen/2026-11-12/city.html"
+          },
+          "портрет": {
+            "url": "works/google/gemini-4-hydrogen/2026-11-12/portrait.svg"
+          }
+        },
+        "quality": 7.0,
+        "efficiency": 8.11976410811817,
+        "total": 73.3592923243545,
+        "price": 0.66939,
+        "calls": 8,
+        "seconds": 566.1,
+        "tokens_out": 87721,
+        "fingers": 5,
+        "correct": 5,
+        "last": "2026-11-12",
+        "duel": null,
+        "via": "openrouter"
+      }
+    },
+    {
       "id": "anthropic/claude-sonnet-5.5",
       "name": "Claude Sonnet 5.5",
       "complete": true,
@@ -674,6 +744,75 @@
         "reference": "openai/gpt-6.1-terra",
         "total": 48.70461454439777
       }
+    },
+    {
+      "id": "google/gemini-helium",
+      "name": "Gemini Helium",
+      "complete": true,
+      "tasks": {
+        "пальцы": 10.0,
+        "портрет": 3.0,
+        "заставка": 7.0,
+        "3d-сцена": 5.0
+      },
+      "task_usage": {
+        "пальцы": {
+          "runs": 5,
+          "tokens_in": 71515,
+          "tokens_out": 4650,
+          "tokens_total": 76165,
+          "cost": 0.08316960000000001,
+          "estimated": true
+        },
+        "портрет": {
+          "runs": 1,
+          "tokens_in": 14604,
+          "tokens_out": 69272,
+          "tokens_total": 83876,
+          "cost": 0.52964985,
+          "estimated": true
+        },
+        "заставка": {
+          "runs": 1,
+          "tokens_in": 10696,
+          "tokens_out": 25647,
+          "tokens_total": 36343,
+          "cost": 0.2083965,
+          "estimated": true
+        },
+        "3d-сцена": {
+          "runs": 1,
+          "tokens_in": 10695,
+          "tokens_out": 47591,
+          "tokens_total": 58286,
+          "cost": 0.372975,
+          "estimated": true
+        }
+      },
+      "works": {
+        "заставка": {
+          "url": "works/google/gemini-helium/intro.html"
+        },
+        "3d-сцена": {
+          "url": "works/google/gemini-helium/city.html"
+        },
+        "портрет": {
+          "url": "works/google/gemini-helium/portrait.svg"
+        }
+      },
+      "quality": 6.25,
+      "efficiency": 6.625456291723301,
+      "total": 63.6263688751699,
+      "price": 1.19419095,
+      "calls": 8,
+      "seconds": 456.6562932079978,
+      "tokens_out": 147160,
+      "fingers": 5,
+      "correct": 5,
+      "last": "2026-12-19",
+      "duel": null,
+      "via": "antigravity-cli",
+      "reasoning_effort": "high"
     },
     {
       "id": "google/gemini-4-neon",
@@ -863,7 +1002,7 @@
       "quality": 0.75,
       "efficiency": 9.22880873144174,
       "total": 32.93642619432522,
-      "price": 0,
+      "price": 0.0,
       "calls": 8,
       "seconds": 414.0,
       "tokens_out": null,

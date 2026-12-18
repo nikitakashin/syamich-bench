@@ -46,6 +46,10 @@ def publish(snapshot, check=False):
                 notes.append(work['note'])
         if links:
             works.append(f'- **{name}** — ' + ' · '.join(links) + (' ' + ' '.join(notes) if notes else ''))
+        if old := m.get('previous_run'):
+            archive = ' · '.join(f'[{TASKS[t]}]({urljoin(URL, w["url"])})' for t,w in old['works'].items())
+            works.append(f'  - В рейтинге учтён повтор через Antigravity High. Первый прогон через OpenRouter '
+                         f'({old["last"]}) набрал {number(old["total"])} балла. {archive}')
     lines.extend(['', '## Работы моделей', '', *works, '', f'[Как считаются баллы]({URL}#method) · '
                   '[Локальные нейросети](https://nikitakashin.github.io/neuro-patrouille/index.md)'])
     schema = {'@context': 'https://schema.org', '@type': 'ItemList', '@id': URL + '#items',

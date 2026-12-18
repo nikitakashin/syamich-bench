@@ -117,6 +117,8 @@ tbody[data-rank="1"] .meter i { background: var(--yellow); }
 .usage dd { white-space: nowrap; }
 .usage > div:last-child dd { color: #a0eea1; }
 .detail p { margin-top: 12px; font: 14px/1.55 var(--body); color: var(--muted); }
+.previous { border-top: 1px solid var(--line); margin-top: 14px; }
+.previous summary { padding: 14px 0 4px; color: var(--cyan); cursor: pointer; font: 14px/1.5 var(--body); }
 .work-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .work-links a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 7px 12px; border: 1px solid #355863; border-radius: 4px; color: var(--cyan); font: 13px/1.4 var(--mono); }
 .work-links a:hover, .work-links a:focus-visible { background: #0c2831; border-color: var(--cyan); }
