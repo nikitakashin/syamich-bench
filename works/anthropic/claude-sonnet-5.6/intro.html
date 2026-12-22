@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Native Сямыч: заставка</title>
+<style>
+  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#03030a; }
+  body { display:flex; align-items:center; justify-content:center; }
+  canvas {
+    display:block;
+    width:min(100vw, 56.25vh);
+    height:min(100vh, 177.7778vw);
+  }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+(() => {
+  const W = 1080, H = 1920, DUR = 5, HIT = 2.55;
+  const CX = 540, CY = 920;
+  const TAU = Math.PI * 2;
+  const MONO = 'Menlo, Consolas, "DejaVu Sans Mono", "Courier New", monospace';
+  const HEAVY = '"Arial Black", "Segoe UI Black", "Roboto", "Helvetica Neue", Arial, sans-serif';
+
+  const out = document.getElementById('c').getContext('2d');
+
+  function makeCanvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    return [c, c.getContext('2d')];
+  }
+  const [sc, x] = makeCanvas(W, H);
+  const [b1, x1] = makeCanvas(270, 480);
+  const [b2, x2] = makeCanvas(90, 160);
+
+  // ---------- математика ----------
+  const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+  const lerp = (a, b, p) => a + (b - a) * p;
+  const prog = (t, a, b) => clamp((t - a) / (b - a));
+  const outExpo = p => p >= 1 ? 1 : 1 - Math.pow(2, -10 * p);
+  const outCubic = p => 1 - Math.pow(1 - p, 3);
+  const inCubic = p => p * p * p;
+  const outBack = p => 1 + 2.7 * Math.pow(p - 1, 3) + 1.7 * Math.pow(p - 1, 2);
+  const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  function roundRect(g, rx, ry, w, h, r) {
+    g.beginPath();
+    g.moveTo(rx + r, ry);
+    g.arcTo(rx + w, ry, rx + w, ry + h, r);
+    g.arcTo(rx + w, ry + h, rx, ry + h, r);
+    g.arcTo(rx, ry + h, rx, ry, r);
+    g.arcTo(rx, ry, rx + w, ry, r);
+    g.closePath();
+  }
+
+  // ---------- подготовка объектов ----------
+  const GLYPHS = '01{}[]<>/=+*;:#$&ЯСМЫЧλΣπ∂ƒ';
+  const glyph = n => GLYPHS[Math.floor(hash(n) * GLYPHS.length)];
+
+  const rain = Array.from({ length: 36 }, (_, i) => ({
+    x: i * 30 + 15,
+    speed: 280 + rnd() * 620,
+    phase: rnd() * 2600,
+    len: 8 + Math.floor(rnd() * 18),
+    size: 18 + Math.floor(rnd() * 12),
+    hue: rnd() < 0.7 ? '0,230,255' : '190,80,255'
+  }));
+
+  const N = 130;
+  const nodes = Array.from({ length: N }, (_, i) => {
+    const y = 1 - (i / (N - 1)) * 2;
+    const r = Math.sqrt(1 - y * y);
+    const a = i * 2.39996;
+    return { x: Math.cos(a) * r, y, z: Math.sin(a) * r };
+  });
+  const edges = [];
+  const seen = new Set();
+  nodes.forEach((a, i) => {
+    nodes.map((b, j) => ({ j, d: (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2 }))
+      .sort((p, q) => p.d - q.d).slice(1, 5).forEach(n => {
+        const key = Math.min(i, n.j) + '-' + Math.max(i, n.j);
+        if (!seen.has(key)) { seen.add(key); edges.push([i, n.j]); }
+      });
+  });
+
+  const burst = Array.from({ length: 460 }, () => ({
+    a: rnd() * TAU,
+    v: 500 + Math.pow(rnd(), 1.6) * 3200,
+    s: 1.5 + rnd() * 5,
+    c: ['#00f0ff', '#ff2bd1', '#ffffff', '#8b5cff', '#b8ff3c'][Math.floor(rnd() * 5)],
+    life: 0.6 + rnd() * 1.6
+  }));
+
+  const embers = Array.from({ length: 90 }, () => ({
+    x: rnd() * W, y: rnd() * H, v: 40 + rnd() * 160, s: 1 + rnd() * 3.5, p: rnd() * TAU
+  }));
+
+  // ---------- заголовок (рисуется один раз) ----------
+  const TW = 1080, TH = 480;
+  const TITLE = 'СЯМЫЧ';
+  let titleSize = 300;
+  x.font = `900 ${titleSize}px ${HEAVY}`;
+  titleSize = Math.floor(titleSize * 920 / x.measureText(TITLE).width);
+  titleSize = Math.min(titleSize, 300);
+
+  function textLayer(paint) {
+    const [c, g] = makeCanvas(TW, TH);
+    g.font = `900 ${titleSize}px ${HEAVY}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    paint(g);
+    return c;
+  }
+  const tCyan = textLayer(g => { g.fillStyle = '#00f0ff'; g.fillText(TITLE, TW / 2, TH / 2); });
+  const tPink = textLayer(g => { g.fillStyle = '#ff1fb8'; g.fillText(TITLE, TW / 2, TH / 2); });
+  const tGlow = textLayer(g => {
+    g.fillStyle = '#8b5cff';
+    g.shadowColor = '#a34bff';
+    for (const blur of [90, 50, 24]) { g.shadowBlur = blur; g.fillText(TITLE, TW / 2, TH / 2); }
+  });
+  const tMain = textLayer(g => {
+    g.strokeStyle = '#12062b';
+    g.lineWidth = 20;
+    g.strokeText(TITLE, TW / 2, TH / 2);
+    const gr = g.createLinearGradient(0, TH / 2 - titleSize * .4, 0, TH / 2 + titleSize * .4);
+    gr.addColorStop(0, '#ffffff');
+    gr.addColorStop(.52, '#f1fdff');
+    gr.addColorStop(.75, '#8ff6ff');
+    gr.addColorStop(1, '#d59bff');
+    g.fillStyle = gr;
+    g.fillText(TITLE, TW / 2, TH / 2);
+  });
+  const [sheen, sg] = makeCanvas(TW, TH);
+
+  // ---------- наложения ----------
+  const [scanC, scanG] = makeCanvas(4, 6);
+  scanG.fillStyle = 'rgba(0,0,0,0.28)';
+  scanG.fillRect(0, 0, 4, 2);
+  const scan = out.createPattern(scanC, 'repeat');
+
+  const vignette = out.createRadialGradient(CX, CY, 450, CX, CY, 1200);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.78)');
+
+  // ---------- слои сцены ----------
+  function drawBackground(t) {
+    x.fillStyle = '#04040c';
+    x.fillRect(0, 0, W, H);
+    const k = prog(t, 0, HIT);
+    const beat = t > HIT ? Math.exp(-(t - HIT) * 2.5) : 0;
+    let g = x.createRadialGradient(CX, CY, 0, CX, CY, 1100);
+    g.addColorStop(0, `rgba(${70 + 80 * beat},25,${130 + 90 * beat},${.35 + .3 * k})`);
+    g.addColorStop(.55, 'rgba(12,14,55,0.35)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, W, H);
+  }
+
+  function drawRain(t) {
+    const dim = t < HIT ? 1 : .55;
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    rain.forEach((c, i) => {
+      x.font = `${c.size}px ${MONO}`;
+      const head = (c.phase + t * c.speed) % (H + 900);
+      for (let j = 0; j < c.len; j++) {
+        const y = head - j * c.size * 1.15;
+        if (y < -30 || y > H + 30) continue;
+        const a = (1 - j / c.len) * .42 * dim;
+        x.fillStyle = j === 0 ? `rgba(220,255,255,${a * 2})` : `rgba(${c.hue},${a})`;
+        x.fillText(glyph(i * 91 + Math.floor(y / 34) + Math.floor(t * 9 + j) * .13), c.x, y);
+      }
+    });
+  }
+
+  function drawGrid(t) {
+    const hz = 1400;
+    const a = prog(t, .1, .9);
+    x.save();
+    x.globalAlpha = a;
+    const fade = x.createLinearGradient(0, hz, 0, H);
+    fade.addColorStop(0, 'rgba(255,40,200,0)');
+    fade.addColorStop(.35, 'rgba(200,50,255,0.5)');
+    fade.addColorStop(1, 'rgba(0,220,255,0.75)');
+    x.strokeStyle = fade;
+    x.lineWidth = 2.5;
+    x.beginPath();
+    for (let i = -10; i <= 10; i++) {
+      x.moveTo(CX + i * 22, hz);
+      x.lineTo(CX + i * 210, H);
+    }
+    const speed = t * .9 + (t > HIT ? outExpo(prog(t, HIT, HIT + 1.5)) * 2 : 0);
+    for (let i = 0; i < 12; i++) {
+      const p = (i / 12 + speed * .35) % 1;
+      const y = hz + Math.pow(p, 2.2) * (H - hz);
+      x.moveTo(0, y);
+      x.lineTo(W, y);
+    }
+    x.stroke();
+    x.restore();
+  }
+
+  function drawEmbers(t) {
+    embers.forEach((e, i) => {
+      const y = ((e.y - t * e.v) % H + H) % H;
+      const px = e.x + Math.sin(t * 2 + e.p) * 25;
+      x.fillStyle = i % 2 ? '#00f0ff' : '#ff2bd1';
+      x.globalAlpha = .25 + .45 * Math.abs(Math.sin(t * 3 + e.p));
+      x.fillRect(px, y, e.s, e.s * 2.5);
+    });
+    x.globalAlpha = 1;
+  }
+
+  function drawRings(t) {
+    let scale, alpha;
+    if (t < HIT) {
+      scale = outBack(prog(t, .65, 1.35)) * (1 - .8 * inCubic(prog(t, 2.05, HIT)));
+      alpha = prog(t, .65, 1);
+    } else {
+      scale = lerp(.3, 1.08, outExpo(prog(t, HIT, HIT + .9))) + .04 * prog(t, 3.4, 5);
+      alpha = .5;
+    }
+    if (alpha <= 0) return;
+    const spin = t * .8 + inCubic(prog(t, 1.5, HIT)) * 5;
+    x.save();
+    x.translate(CX, CY);
+    x.scale(Math.max(scale, .001), Math.max(scale, .001));
+    x.globalAlpha = alpha;
+    const ring = (r, w, color, rot, dash) => {
+      x.save();
+      x.rotate(rot);
+      x.strokeStyle = color;
+      x.lineWidth = w;
+      x.setLineDash(dash);
+      x.beginPath();
+      x.arc(0, 0, r, 0, TAU);
+      x.stroke();
+      x.restore();
+    };
+    ring(430, 3, '#00f0ff', spin, [240, 90, 30, 90]);
+    ring(462, 12, 'rgba(139,92,255,0.65)', -spin * .7, [4, 18]);
+    ring(505, 5, '#ff2bd1', spin * .5, [420, 640]);
+    ring(540, 1.5, 'rgba(0,240,255,0.5)', -spin * .3, [2, 10]);
+    x.restore();
+  }
+
+  function drawNetwork(t) {
+    let R, alpha;
+    if (t < HIT) {
+      R = 375 * outBack(prog(t, .55, 1.4)) * (1 - inCubic(prog(t, 2.05, HIT)));
+      alpha = prog(t, .55, .95);
+    } else {
+      R = lerp(50, 640, outExpo(prog(t, HIT, HIT + 1)));
+      alpha = lerp(.8, .2, prog(t, HIT, HIT + .8));
+    }
+    if (alpha <= 0 || R < 2) return;
+    const ry = t * .9 + inCubic(prog(t, 1.4, HIT)) * 4;
+    const rx = .35 + Math.sin(t * 1.2) * .2;
+    const cy = Math.cos(ry), sy = Math.sin(ry), cx = Math.cos(rx), sx = Math.sin(rx);
+    const P = nodes.map(n => {
+      const X = n.x * cy - n.z * sy;
+      const Z = n.x * sy + n.z * cy;
+      const Y = n.y * cx - Z * sx;
+      const Z2 = n.y * sx + Z * cx;
+      const f = 3.2 / (3.2 + Z2);
+      return { x: CX + X * R * f, y: CY + Y * R * f, d: (1 - Z2) / 2, f };
+    });
+    x.save();
+    x.globalCompositeOperation = 'lighter';
+    x.lineWidth = 1.6;
+    edges.forEach(([i, j], k) => {
+      const a = P[i], b = P[j];
+      const col = (a.x + b.x) / 2 < CX ? '0,225,255' : '230,50,235';
+      x.strokeStyle = `rgba(${col},${alpha * (.1 + .55 * (a.d + b.d) / 2)})`;
+      x.beginPath();
+      x.moveTo(a.x, a.y);
+      x.lineTo(b.x, b.y);
+      x.stroke();
+      if (k % 6 === 0) {
+        const p = (t * 1.8 + hash(k)) % 1;
+        x.fillStyle = `rgba(255,255,255,${alpha})`;
+        x.beginPath();
+        x.arc(lerp(a.x, b.x, p), lerp(a.y, b.y, p), 3.5, 0, TAU);
+        x.fill();
+      }
+    });
+    P.forEach((p, i) => {
+      x.fillStyle = i % 3 === 0 ? '#ff5ae0' : '#6ff8ff';
+      x.globalAlpha = alpha * (.25 + .75 * p.d);
+      x.beginPath();
+      x.arc(p.x, p.y, (2 + 5 * p.d) * p.f, 0, TAU);
+      x.fill();
+    });
+    x.restore();
+  }
+
+  function drawChip(t) {
+    if (t < .8 || t >= HIT) return;
+    const charge = prog(t, 1.2, HIT);
+    const s = outBack(prog(t, .8, 1.3)) * (1 - .65 * inCubic(prog(t, 2.25, HIT)));
+    const f = Math.floor(t * 60);
+    const jit = inCubic(charge) * 16;
+    x.save();
+    x.translate(CX + (hash(f) - .5) * jit, CY + (hash(f + 9) - .5) * jit);
+
+    const g = x.createRadialGradient(0, 0, 0, 0, 0, 220 + 200 * charge);
+    g.addColorStop(0, `rgba(190,120,255,${.55 + .4 * charge})`);
+    g.addColorStop(.4, 'rgba(100,40,230,0.3)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g;
+    x.fillRect(-440, -440, 880, 880);
+
+    x.scale(s, s);
+    x.strokeStyle = '#00f0ff';
+    x.lineWidth = 7;
+    for (let i = -2; i <= 2; i++) {
+      const o = i * 38;
+      x.beginPath();
+      x.moveTo(o, -112); x.lineTo(o, -150);
+      x.moveTo(o, 112); x.lineTo(o, 150);
+      x.moveTo(-112, o); x.lineTo(-150, o);
+      x.moveTo(112, o); x.lineTo(150, o);
+      x.stroke();
+    }
+    roundRect(x, -112, -112, 224, 224, 34);
+    x.fillStyle = '#0b0720';
+    x.fill();
+    x.stroke();
+    x.fillStyle = '#fff';
+    x.font = `900 112px ${HEAVY}`;
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    x.fillText('AI', 0, 6);
+    x.restore();
+  }
+
+  const CODE = [
+    [['$ ', '#b8ff3c'], ['vibe init --ai-native', '#ffffff']],
+    [['const ', '#ff5ae0'], ['сямыч ', '#6ff8ff'], ['= ', '#ffffff'], ['new ', '#ff5ae0'], ['Creator({', '#ffd866']],
+    [['  brain: ', '#a9b4ff'], ["'нейросеть'", '#b8ff3c'], [',', '#fff']],
+    [['  mode:  ', '#a9b4ff'], ["'вайбкодинг'", '#b8ff3c'], [',', '#fff']],
+    [['  energy: ', '#a9b4ff'], ['Infinity', '#ffb347']],
+    [['});  ', '#ffd866'], ['// запускаем!', '#7b83b5']]
+  ];
+
+  function drawTerminal(t) {
+    if (t >= HIT) return;
+    const appear = outExpo(prog(t, .05, .5));
+    const suck = inCubic(prog(t, 2.12, HIT));
+    if (appear <= 0) return;
+    x.save();
+    const ty = lerp(365, CY, suck);
+    const s = lerp(.85, 1, appear) * (1 - suck);
+    x.translate(CX, ty);
+    x.rotate(suck * -.5);
+    x.scale(Math.max(s, .001), Math.max(s, .001));
+    x.globalAlpha = appear;
+    roundRect(x, -450, -220, 900, 440, 26);
+    x.fillStyle = 'rgba(8,8,26,0.88)';
+    x.fill();
+    x.strokeStyle = 'rgba(0,240,255,0.7)';
+    x.lineWidth = 3;
+    x.stroke();
+    ['#ff5f57', '#febc2e', '#28c840'].forEach((c, i) => {
+      x.fillStyle = c;
+      x.beginPath();
+      x.arc(-410 + i * 36, -182, 11, 0, TAU);
+      x.fill();
+    });
+    x.textBaseline = 'middle';
+    x.textAlign = 'center';
+    x.font = `26px ${MONO}`;
+    x.fillStyle = '#7b83b5';
+    x.fillText('syamych.ai — vibe', 0, -182);
+
+    x.textAlign = 'left';
+    x.font = `36px ${MONO}`;
+    let left = Math.floor(prog(t, .25, 1.85) * 145);
+    CODE.forEach((line, row) => {
+      if (left <= 0) return;
+      let px = -410;
+      const y = -116 + row * 52;
+      for (const [txt, color] of line) {
+        const part = txt.slice(0, Math.max(0, left));
+        left -= txt.length;
+        x.fillStyle = color;
+        x.fillText(part, px, y);
+        px += x.measureText(part).width;
+      }
+      if (left <= 0 && Math.floor(t * 8) % 2 === 0) {
+        x.fillStyle = '#00f0ff';
+        x.fillRect(px + 4, y - 20, 18, 40);
+      }
+    });
+    const load = prog(t, .5, 2.15);
+    x.fillStyle = 'rgba(255,255,255,0.1)';
+    x.fillRect(-410, 188, 690, 10);
+    const lg = x.createLinearGradient(-410, 0, 280, 0);
+    lg.addColorStop(0, '#00f0ff');
+    lg.addColorStop(1, '#ff2bd1');
+    x.fillStyle = lg;
+    x.fillRect(-410, 188, 690 * load, 10);
+    x.fillStyle = '#fff';
+    x.font = `26px ${MONO}`;
+    x.textAlign = 'right';
+    x.fillText(Math.floor(load * 100) + '%', 410, 193);
+    x.restore();
+  }
+
+  function drawImplosion(t) {
+    const k = prog(t, 1.7, HIT);
+    if (k <= 0 || t >= HIT) return;
+    x.save();
+    x.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 130; i++) {
+      const a = hash(i) * TAU;
+      const p = (hash(i + 50) + t * (1.4 + hash(i + 7)) + k * k * 1.5) % 1;
+      const r = lerp(1100, 90, p * p);
+      const len = 30 + 220 * k * p;
+      x.strokeStyle = i % 2 ? `rgba(0,240,255,${k * p})` : `rgba(255,60,210,${k * p})`;
+      x.lineWidth = 1 + 3 * p;
+      x.beginPath();
+      x.moveTo(CX + Math.cos(a) * r, CY + Math.sin(a) * r);
+      x.lineTo(CX + Math.cos(a) * (r + len), CY + Math.sin(a) * (r + len));
+      x.stroke();
+    }
+    x.restore();
+  }
+
+  function drawExplosion(t) {
+    const d = t - HIT;
+    if (d < 0) return;
+    x.save();
+    x.globalCompositeOperation = 'lighter';
+    [[0, '#ffffff', 34], [.07, '#00f0ff', 20], [.16, '#ff2bd1', 14]].forEach(([delay, color, w]) => {
+      const p = prog(d, delay, delay + 1);
+      if (p <= 0 || p >= 1) return;
+      x.globalAlpha = 1 - p;
+      x.strokeStyle = color;
+      x.lineWidth = w * (1 - p) + 1;
+      x.beginPath();
+      x.arc(CX, CY, outExpo(p) * 1150, 0, TAU);
+      x.stroke();
+    });
+    const pos = (q, time) => q.v * (1 - Math.exp(-3.4 * time)) / 3.4 + time * 35;
+    burst.forEach(q => {
+      const a = 1 - prog(d, q.life * .35, q.life);
+      if (a <= 0) return;
+      const r1 = pos(q, d), r0 = pos(q, Math.max(0, d - .045));
+      const c = Math.cos(q.a), s = Math.sin(q.a);
+      x.globalAlpha = a;
+      x.strokeStyle = q.c;
+      x.lineWidth = q.s;
+      x.lineCap = 'round';
+      x.beginPath();
+      x.moveTo(CX + c * r0, CY + s * r0);
+      x.lineTo(CX + c * (r1 + 2), CY + s * (r1 + 2));
+      x.stroke();
+    });
+    x.restore();
+  }
+
+  function applyBloom() {
+    x1.clearRect(0, 0, 270, 480);
+    x1.drawImage(sc, 0, 0, 270, 480);
+    x2.clearRect(0, 0, 90, 160);
+    x2.drawImage(b1, 0, 0, 90, 160);
+    x.save();
+    x.globalCompositeOperation = 'lighter';
+    x.globalAlpha = .38;
+    x.drawImage(b1, 0, 0, W, H);
+    x.globalAlpha = .42;
+    x.drawImage(b2, 0, 0, W, H);
+    x.restore();
+  }
+
+  function drawTitle(t) {
+    const d = t - HIT;
+    if (d < 0) return;
+    const p = outExpo(prog(d, 0, .42));
+    const scale = lerp(3.2, 1, p) + .045 * prog(d, .4, 2.45);
+    const y = 880;
+    const f = Math.floor(t * 30);
+    const spike = (d < .3) || (t > 3.82 && t < 3.96) || t > 4.55;
+    const off = 70 * Math.exp(-d * 9) + 5 + (spike ? hash(f) * 22 : 0);
+
+    // затемнение под текстом для читаемости
+    x.save();
+    x.translate(CX, 990);
+    x.scale(1, .72);
+    const g = x.createRadialGradient(0, 0, 0, 0, 0, 640);
+    g.addColorStop(0, `rgba(4,2,16,${.82 * p})`);
+    g.addColorStop(.6, `rgba(4,2,16,${.55 * p})`);
+    g.addColorStop(1, 'rgba(4,2,16,0)');
+    x.fillStyle = g;
+    x.fillRect(-640, -640, 1280, 1280);
+    x.restore();
+
+    x.save();
+    x.translate(CX, y);
+    x.scale(scale, scale);
+    x.translate(-TW / 2, -TH / 2);
+    const a = prog(d, 0, .07);
+    x.globalAlpha = a * (.65 + .2 * Math.exp(-d * 3));
+    x.drawImage(tGlow, 0, 0);
+    x.globalCompositeOperation = 'lighter';
+    x.globalAlpha = a * .85;
+    x.drawImage(tCyan, -off, -off * .12);
+    x.drawImage(tPink, off, off * .12);
+    x.globalCompositeOperation = 'source-over';
+    x.globalAlpha = a;
+    if (spike) {
+      for (let i = 0; i < 16; i++) {
+        const sh = TH / 16;
+        const dx = hash(f * 17 + i) < .4 ? (hash(f * 31 + i) - .5) * 110 : 0;
+        x.drawImage(tMain, 0, i * sh, TW, sh, dx, i * sh, TW, sh);
+      }
+    } else {
+      x.drawImage(tMain, 0, 0);
+    }
+
+    // блик по буквам
+    const s = prog(d, .65, 1.25);
+    if (s > 0 && s < 1) {
+      sg.globalCompositeOperation = 'source-over';
+      sg.clearRect(0, 0, TW, TH);
+      sg.drawImage(tMain, 0, 0);
+      sg.globalCompositeOperation = 'source-in';
+      const px = lerp(-300, TW + 300, s);
+      const lg = sg.createLinearGradient(px - 130, 0, px + 130, 90);
+      lg.addColorStop(0, 'rgba(255,43,209,0)');
+      lg.addColorStop(.5, 'rgba(255,43,209,0.9)');
+      lg.addColorStop(1, 'rgba(255,43,209,0)');
+      sg.fillStyle = lg;
+      sg.fillRect(0, 0, TW, TH);
+      x.drawImage(sheen, 0, 0);
+    }
+    x.restore();
+  }
+
+  function drawSubtitle(t) {
+    const d = t - HIT - .28;
+    if (d < 0) return;
+    const p = outExpo(prog(d, 0, .55));
+    const y = 1105;
+    x.save();
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+
+    const w = 700 * p, h = 156;
+    if (w > 70) {
+      roundRect(x, CX - w / 2, y - h / 2, w, h, 32);
+      x.fillStyle = 'rgba(10,6,32,0.82)';
+      x.fill();
+      const bg = x.createLinearGradient(CX - 350, 0, CX + 350, 0);
+      bg.addColorStop(0, '#00f0ff');
+      bg.addColorStop(.5, '#8b5cff');
+      bg.addColorStop(1, '#ff2bd1');
+      x.strokeStyle = bg;
+      x.lineWidth = 5;
+      x.shadowColor = '#8b5cff';
+      x.shadowBlur = 35;
+      x.stroke();
+    }
+
+    const text = 'AI Native';
+    x.font = `800 104px "Segoe UI", "Helvetica Neue", Roboto, Arial, sans-serif`;
+    const gap = 6;
+    const widths = [...text].map(c => x.measureText(c).width);
+    let px = CX - (widths.reduce((s, v) => s + v, 0) + gap * (text.length - 1)) / 2;
+    const reveal = prog(d, .08, .6) * text.length;
+    x.shadowColor = '#00f0ff';
+    x.shadowBlur = 26;
+    [...text].forEach((c, i) => {
+      if (i < reveal + 2.5) {
+        const done = i < reveal;
+        x.fillStyle = done ? (i < 2 ? '#00f0ff' : '#ffffff') : '#ff5ae0';
+        const ch = done || c === ' ' ? c : glyph(Math.floor(t * 30) + i * 13);
+        x.fillText(ch, px + widths[i] / 2, y + 4);
+      }
+      px += widths[i] + gap;
+    });
+    x.shadowBlur = 0;
+
+    const q = outCubic(prog(d, .4, .8));
+    x.globalAlpha = q;
+    x.font = `700 38px ${MONO}`;
+    x.fillStyle = '#c9d4ff';
+    x.fillText('ИИ • ВАЙБКОДИНГ • НЕЙРОСЕТИ', CX, 1270 + (1 - q) * 40);
+
+    x.font = `700 40px ${MONO}`;
+    x.fillStyle = '#b8ff3c';
+    x.shadowColor = '#b8ff3c';
+    x.shadowBlur = 18;
+    x.fillText('< code the future />', CX, 655 - (1 - q) * 40);
+    x.restore();
+
+    // неоновые линии
+    x.save();
+    x.globalCompositeOperation = 'lighter';
+    [[705, '#00f0ff', 1], [1340, '#ff2bd1', -1]].forEach(([ly, color, dir]) => {
+      const len = 760 * p;
+      x.fillStyle = color;
+      x.globalAlpha = .8;
+      x.fillRect(CX - len / 2, ly, len, 3);
+      const run = ((t * .9) % 1) * len;
+      x.globalAlpha = 1;
+      x.fillRect(dir > 0 ? CX - len / 2 + run : CX + len / 2 - run - 70, ly - 2, 70, 7);
+    });
+    x.restore();
+  }
+
+  function drawFlare(t) {
+    const d = t - HIT;
+    if (d < 0) return;
+    const a = Math.exp(-d * 3.5);
+    if (a < .02) return;
+    x.save();
+    x.globalCompositeOperation = 'lighter';
+    x.translate(CX, CY);
+    x.scale(1, .025 + .03 * a);
+    const g = x.createRadialGradient(0, 0, 0, 0, 0, 900);
+    g.addColorStop(0, `rgba(255,255,255,${a})`);
+    g.addColorStop(.25, `rgba(0,230,255,${a * .8})`);
+    g.addColorStop(1, 'rgba(120,40,255,0)');
+    x.fillStyle = g;
+    x.fillRect(-900, -900, 1800, 1800);
+    x.restore();
+  }
+
+  // ---------- вывод с постобработкой ----------
+  function composite(t) {
+    const f = Math.floor(t * 30);
+    const d = t - HIT;
+    const shake = d >= 0 ? 38 * Math.exp(-d * 7) : 7 * inCubic(prog(t, 1.8, HIT));
+    const sx = (hash(f + 1) - .5) * shake * 2;
+    const sy = (hash(f + 2) - .5) * shake * 2;
+
+    let glitch = 0;
+    if (t < .22) glitch = 1 - t / .22;
+    if (t > 2.38 && t < HIT) glitch = .6;
+    if (d >= 0 && d < .25) glitch = 1 - d / .25;
+    if (t > 3.82 && t < 3.96) glitch = .35;
+    if (t > 4.55) glitch = prog(t, 4.55, 4.85);
+
+    out.globalCompositeOperation = 'source-over';
+    out.globalAlpha = 1;
+    out.fillStyle = '#000';
+    out.fillRect(0, 0, W, H);
+
+    const off = inCubic(prog(t, 4.74, 4.96));
+    if (off > 0) {
+      const h = Math.max(3, H * (1 - off));
+      const w = W * (1 - inCubic(prog(t, 4.9, 4.98)));
+      out.drawImage(sc, (W - w) / 2, CY - (CY / H) * h, w, h);
+      out.globalCompositeOperation = 'lighter';
+      out.globalAlpha = off * (1 - prog(t, 4.93, 5));
+      out.fillStyle = '#bdfaff';
+      out.fillRect((W - w) / 2, CY - 4, w, 8);
+      out.globalCompositeOperation = 'source-over';
+      out.globalAlpha = 1;
+    } else {
+      out.drawImage(sc, sx, sy);
+    }
+
+    if (glitch > 0 && off < .5) {
+      for (let i = 0; i < 12; i++) {
+        const y = Math.floor(hash(f * 13 + i) * H);
+        const h = Math.floor(8 + hash(f * 7 + i) * 90 * glitch);
+        const dx = (hash(f * 3 + i) - .5) * 260 * glitch;
+        out.drawImage(sc, 0, y, W, h, dx, y, W, h);
+        if (i % 3 === 0) {
+          out.globalCompositeOperation = 'lighter';
+          out.fillStyle = i % 2 ? `rgba(0,240,255,${.25 * glitch})` : `rgba(255,30,190,${.25 * glitch})`;
+          out.fillRect(0, y, W, h * .4);
+          out.globalCompositeOperation = 'source-over';
+        }
+      }
+    }
+
+    out.fillStyle = scan;
+    out.fillRect(0, 0, W, H);
+    out.fillStyle = vignette;
+    out.fillRect(0, 0, W, H);
+
+    if (d >= 0) {
+      const flash = Math.exp(-d * 13);
+      if (flash > .01) {
+        out.fillStyle = `rgba(225,240,255,${flash * .92})`;
+        out.fillRect(0, 0, W, H);
+      }
+    }
+    const black = 1 - prog(t, 0, .25);
+    if (black > 0) {
+      out.fillStyle = `rgba(0,0,0,${black})`;
+      out.fillRect(0, 0, W, H);
+    }
+  }
+
+  function render(t) {
+    x.globalCompositeOperation = 'source-over';
+    x.globalAlpha = 1;
+    drawBackground(t);
+    drawRain(t);
+    drawGrid(t);
+    drawEmbers(t);
+    drawRings(t);
+    drawNetwork(t);
+    drawImplosion(t);
+    drawChip(t);
+    drawTerminal(t);
+    drawExplosion(t);
+    applyBloom();
+    drawTitle(t);
+    drawSubtitle(t);
+    drawFlare(t);
+    composite(t);
+  }
+
+  let start = null;
+  function loop(now) {
+    if (start === null) start = now;
+    render(((now - start) / 1000) % DUR);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

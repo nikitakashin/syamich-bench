@@ -24,13 +24,18 @@ NAMES = {
     "apple-intelligence": "Apple Intelligence",
     "gpt-6-astra": "GPT-6 Astra", "gpt-6.1-terra": "GPT-6.1 Terra",
     "gemini-4-hydrogen": "Gemini 4 Hydrogen",
-    "gemini-helium": "Gemini Helium",
+    "gemini-helium": "Gemini 4 Helium",
     "gemini-4-neon": "Gemini 4 Neon", "gpt-6.2-astra": "GPT-6.2 Astra",
     "gpt-6.3-astra": "GPT-6.3 Astra",
     "gemini-4-carbon": "Gemini 4 Carbon", "kimi-k3.1-pro": "Kimi K3.1 Pro",
     "claude-opus-5.5": "Claude Opus 5.5", "claude-sonnet-5.5": "Claude Sonnet 5.5",
+    "claude-opus-5.6": "Claude Opus 5.6", "claude-sonnet-5.6": "Claude Sonnet 5.6",
     "claude-fable-5.2": "Claude Fable 5.2",
     "qwen4-max-preview": "Qwen4-Max-Preview",
+}
+MAIN_DUELS = {
+    "anthropic/claude-opus-5.6": "openai/gpt-6.3-astra",
+    "anthropic/claude-sonnet-5.6": "anthropic/claude-opus-5.5",
 }
 VENDORS = {"openai": ("OpenAI", "openai"), "google": ("Google", "googlegemini"),
            "qwen": ("Alibaba", "qwen"), "apple": ("Apple", "apple"),
@@ -38,6 +43,7 @@ VENDORS = {"openai": ("OpenAI", "openai"), "google": ("Google", "googlegemini"),
 TASK_NAMES = {"пальцы": "Пальцы", "портрет": "Портрет", "заставка": "Заставка", "3d-сцена": "3D-город"}
 HTML_TASKS = {"заставка": "intro.html", "3d-сцена": "city.html"}
 PORTRAIT_MODELS = {
+    *MAIN_DUELS,
     "qwen/qwen4-max-preview", "google/gemini-4-hydrogen", "apple/apple-intelligence",
     "google/gemini-4-neon", "google/gemini-helium", "openai/gpt-6.2-astra", "openai/gpt-6.3-astra",
 }
@@ -177,6 +183,14 @@ def collect():
     if core.BASE not in known:
         raise ValueError("В основной серии нет эталонной модели")
     originals = {}
+    for model, reference in MAIN_DUELS.items():
+        if model not in known or model in options.exclude_model:
+            continue
+        totals = {r["model"]: r["total"] for r in core.compute(reference=reference)[0]}
+        if totals.get(model) is None or totals.get(reference) is None:
+            raise ValueError(f"Не хватает результатов для дуэли {model} и {reference}")
+        originals[model] = {"reference": reference, "total": totals[model],
+                            "reference_total": totals[reference]}
     if options.duels.is_dir():
         duel = read_core(options.duels)
         for path in sorted((options.duels / "out").glob("*/оценки.json")):
@@ -320,7 +334,13 @@ def render_model(model, rank):
     notes.append(f'За {m["calls"]} запросов суммарно — {minutes} мин {seconds} с и {tokens} выходных токенов.')
     if not m["complete"]:
         notes.append(f'Предварительный итог — {display(m["total"])}. Качество посчитано по выставленным оценкам, цена — по всем сохранённым ответам.')
-    if m["duel"]:
+    if m["duel"] and "reference_total" in m["duel"]:
+        duel = m["duel"]
+        rival = escape(model_name(duel["reference"]))
+        notes.append(f'Дуэль · {name} {display(duel["total"])} против {rival} {display(duel["reference_total"])}.')
+        if duel["reference"] != "anthropic/claude-opus-5.5":
+            notes.append(f'В дуэли эффективность считается относительно {rival}, в общем рейтинге — относительно Claude Opus 5.5.')
+    elif m["duel"]:
         notes.append(f'В исходной дуэли с эталоном {escape(model_name(m["duel"]["reference"]))} итог составил {display(m["duel"]["total"])} из 100.')
     return f'''<tbody data-total="{m['total'] if m['total'] is not None else ''}" data-quality="{m['quality'] if m['quality'] is not None else ''}" data-price="{m['price'] if m['price'] is not None else ''}" data-complete="{str(m['complete']).lower()}" data-rank="{rank}">
 <tr class="result-row">

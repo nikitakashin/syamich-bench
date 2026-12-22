@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Неоновый город</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+
+/* ───────────── Базовые утилиты ───────────── */
+let _s = 20771;
+const rnd = () => {
+  _s = (_s + 0x6D2B79F5) | 0;
+  let t = Math.imul(_s ^ (_s >>> 15), 1 | _s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const rr = (a, b) => a + (b - a) * rnd();
+const pick = a => a[Math.floor(rnd() * a.length)];
+const TAU = Math.PI * 2;
+
+const NEON = [
+  [1, .04, .42], [.03, .72, 1], [.42, .08, 1], [1, .26, .03],
+  [.08, 1, .5], [1, .05, .09], [1, .58, .08], [.03, .72, 1], [1, .04, .42]
+];
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.autoClear = false;
+renderer.setClearColor(0x000000, 1);
+renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(58, 1, 0.3, 1600);
+const mirrorCam = new THREE.PerspectiveCamera(58, 1, 0.3, 1600);
+const uT = { value: 0 };
+
+/* ───────────── Общий GLSL ───────────── */
+const COMMON = /* glsl */`
+uniform float uT;
+float hash21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vnoise(p);p=p*2.03+17.1;a*=.5;}return s;}
+vec3 fogCol(vec3 d){
+  float s=.5+.5*sin(d.x*3.+d.z*2.);
+  vec3 low=mix(vec3(.105,.030,.110),vec3(.022,.070,.125),s);
+  vec3 high=vec3(.010,.015,.042);
+  return mix(low,high,smoothstep(-.04,.6,d.y));
+}
+float fogAmt(vec3 w){
+  float d=distance(w,cameraPosition),y0=abs(cameraPosition.y),k=.011;
+  float x=(w.y-y0)*k;
+  float g=abs(x)<.001?1.:(1.-exp(-x))/x;
+  return 1.-exp(-d*.0035*exp(-y0*k)*g);
+}
+vec3 applyFog(vec3 c,vec3 w){return mix(c,fogCol(normalize(w-cameraPosition)),fogAmt(w));}
+vec3 streetGlow(vec2 p){return mix(vec3(1.,.13,.55),vec3(.08,.55,1.),smoothstep(.3,.7,vnoise(p*.022)));}
+`;
+
+const mat = (vs, fs, uniforms = {}, opt = {}) => new THREE.ShaderMaterial({
+  uniforms: { uT, ...uniforms },
+  vertexShader: COMMON + vs,
+  fragmentShader: COMMON + fs,
+  ...opt
+});
+const ADD = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
+
+function instanced(base, attrs, count) {
+  const g = new THREE.InstancedBufferGeometry();
+  if (base.index) g.setIndex(base.index);
+  for (const k in base.attributes) g.setAttribute(k, base.attributes[k]);
+  for (const k in attrs) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(attrs[k][0]), attrs[k][1]));
+  g.instanceCount = count;
+  return g;
+}
+function addMesh(geo, material, order = 0) {
+  const m = new THREE.Mesh(geo, material);
+  m.frustumCulled = false;
+  m.renderOrder = order;
+  scene.add(m);
+  return m;
+}
+
+/* ───────────── Атлас вывесок (canvas) ───────────── */
+const H_TXT = ['NEON', 'КИБЕР', 'ラーメン', 'HOTEL', 'BAR 24/7', '電脳都市', 'СИНТЕЗ', 'OMEGA', 'サイバー', 'ПЕЛЬМЕНИ', 'NOODLES', '東京', 'ГОРОД', 'カラオケ', 'ARCADE', 'НЕЙРО', 'ZERO', '夜市', 'КЛУБ 88', 'SUSHI', 'ホテル', 'АНДРОИД', 'VOID', 'РАССВЕТ', 'CHROME', '未来', 'КОФЕ', 'PIXEL', 'ドリーム', 'ОРБИТА', 'TAXI', 'ПУЛЬС'];
+const V_TXT = ['ホテル', 'КАФЕ', '電脳', 'BAR', 'カラオケ', 'АПТЕКА', '酒場', 'CLUB', '拉麺', 'НОЧЬ', '薬局', 'HOTEL', '未来都市', 'ТИР', 'サウナ', 'NEON', '寿司', 'КИНО', 'ゲーム', 'TOKYO', '龍', 'БАНЯ', '夢', 'SYNTH', '居酒屋', 'ЛОМБАРД', '銀河', 'DATA', '質屋', 'РОБОТ', '新世界', 'OPEN'];
+
+const atlas = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 2048;
+  const x = c.getContext('2d');
+  x.fillStyle = '#000';
+  x.fillRect(0, 0, 2048, 2048);
+  x.globalCompositeOperation = 'lighter';
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  const font = s => `900 ${s}px "Arial Black","Hiragino Sans","Yu Gothic","Noto Sans CJK JP",Arial,sans-serif`;
+  const glyph = (t, px, py, s) => {
+    x.font = font(s);
+    x.fillStyle = '#f00';            // R — ядро трубки
+    x.shadowColor = '#0f0';          // G — ореол
+    x.shadowBlur = 22;
+    x.fillText(t, px, py);
+    x.shadowBlur = 8;
+    x.fillStyle = '#100';
+    x.fillText(t, px, py);
+  };
+  H_TXT.forEach((t, i) => {
+    const cx = (i % 4) * 512, cy = Math.floor(i / 4) * 128;
+    x.save(); x.beginPath(); x.rect(cx, cy, 512, 128); x.clip();
+    x.font = font(84);
+    const s = Math.min(84, 84 * 430 / x.measureText(t).width);
+    glyph(t, cx + 256, cy + 68, s);
+    x.restore();
+  });
+  V_TXT.forEach((t, i) => {
+    const cx = (i % 16) * 128, cy = 1024 + Math.floor(i / 16) * 512;
+    x.save(); x.beginPath(); x.rect(cx, cy, 128, 512); x.clip();
+    const ch = [...t], step = Math.min(120, 460 / ch.length), s = Math.min(88, step * .92);
+    ch.forEach((q, j) => glyph(q, cx + 64, cy + 260 + (j - (ch.length - 1) / 2) * step, s));
+    x.restore();
+  });
+  const tx = new THREE.CanvasTexture(c);
+  tx.wrapS = THREE.RepeatWrapping;
+  tx.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  tx.colorSpace = THREE.NoColorSpace;
+  return tx;
+})();
+const cellH = i => [(i % 4) / 4, 1 - (Math.floor(i / 4) + 1) / 16, (i % 4 + 1) / 4, 1 - Math.floor(i / 4) / 16];
+const cellV = i => { const r = Math.floor(i / 16); return [(i % 16) / 16, .5 - (r + 1) / 4, (i % 16 + 1) / 16, .5 - r / 4]; };
+
+/* ───────────── Накопители геометрии ───────────── */
+const B = { pos: [], size: [], a: [], tint: [], n: 0 };
+function box(x, y, z, rot, w, h, d, style, lit, tint, seed = rnd()) {
+  B.pos.push(x, y, z, rot); B.size.push(w, h, d);
+  B.a.push(seed, style, lit); B.tint.push(...tint); B.n++;
+}
+const newQuads = () => ({ p: [], uv: [], l: [], c: [], i: [], idx: [], n: 0 });
+const signs = newQuads(), wallGlow = newQuads();
+function quad(Q, x, y, z, nx, nz, w, h, uv, col, type, seed) {
+  const rx = nz * w / 2, rz = -nx * w / 2, hh = h / 2;
+  Q.p.push(x - rx, y - hh, z - rz, x + rx, y - hh, z + rz, x + rx, y + hh, z + rz, x - rx, y + hh, z - rz);
+  Q.uv.push(uv[0], uv[1], uv[2], uv[1], uv[2], uv[3], uv[0], uv[3]);
+  Q.l.push(0, 0, 1, 0, 1, 1, 0, 1);
+  for (let k = 0; k < 4; k++) { Q.c.push(...col); Q.i.push(type, seed, h / w); }
+  const o = Q.n * 4;
+  Q.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  Q.n++;
+}
+const quadGeo = Q => {
+  const g = new THREE.BufferGeometry();
+  const f = (n, a, s) => g.setAttribute(n, new THREE.Float32BufferAttribute(a, s));
+  f('position', Q.p, 3); f('uv', Q.uv, 2); f('aL', Q.l, 2); f('aC', Q.c, 3); f('aI', Q.i, 3);
+  g.setIndex(Q.idx);
+  return g;
+};
+const G = { p: [], c: [], s: [], n: 0 };
+function glow(x, y, z, col, size, blink = -1) { G.p.push(x, y, z); G.c.push(...col); G.s.push(size, blink); G.n++; }
+
+const U1 = [0, 0, 1, 1];
+/* Украшение фасада: C — центр грани, n — нормаль, fw — ширина, h — высота */
+function decorate(cx, cz, nx, nz, fw, h, rich) {
+  const ux = nz, uz = -nx;
+  const at = (u, o) => [cx + ux * u + nx * o, cz + uz * u + nz * o];
+  // торцевые вертикальные вывески
+  const blades = rnd() < rich ? (rnd() < .45 ? 2 : 1) : 0;
+  for (let b = 0; b < blades; b++) {
+    const w = rr(2.6, 4.3), hh = w * 4;
+    if (hh + 11 > h) continue;
+    const side = b ? -1 : (rnd() < .5 ? 1 : -1);
+    const u = blades === 2 ? (b ? -1 : 1) * (fw / 2 - 1.2) : side * rr(0, fw / 2 - 1.2);
+    const y = 10 + hh / 2 + rnd() * Math.min(26, h - hh - 11);
+    const [x, z] = at(u, w / 2 + .6), col = pick(NEON), uv = cellV(Math.floor(rnd() * 32)), sd = rnd();
+    quad(signs, x + ux * .18, y, z + uz * .18, ux, uz, w, hh, uv, col, 0, sd);
+    quad(signs, x - ux * .18, y, z - uz * .18, -ux, -uz, w, hh, uv, col, 0, sd);
+    const [ex, ez] = at(u, w + .6);
+    quad(signs, ex, y, ez, nx, nz, .36, hh, U1, col, 2, sd);
+    const [gx, gz] = at(u, .12);
+    quad(wallGlow, gx, y, gz, nx, nz, 15, hh * 1.7, U1, col, 0, sd);
+  }
+  // плоская вывеска над витриной
+  if (rnd() < rich) {
+    const w = Math.min(fw * .82, rr(8, 15)), hh = w / 4, col = pick(NEON), sd = rnd();
+    const u = rr(-1, 1) * (fw - w) / 2 * .8, y = 6.2 + hh / 2;
+    let [x, z] = at(u, .4);
+    quad(signs, x, y, z, nx, nz, w, hh, cellH(Math.floor(rnd() * 32)), col, 0, sd);
+    [x, z] = at(u, .1);
+    quad(wallGlow, x, y, z, nx, nz, w * 1.7, hh * 4, U1, col, 0, sd);
+  }
+  // большой экран
+  if (rnd() < rich * .42 && h > 44) {
+    const w = Math.min(fw * .72, rr(10, 17)), hh = w * rr(.7, 1.6), col = pick(NEON), sd = rnd();
+    const y = rr(17 + hh / 2, Math.max(18 + hh / 2, h - hh / 2 - 4));
+    let [x, z] = at(0, .7);
+    quad(signs, x, y, z, nx, nz, w, hh, U1, col, 1, sd);
+    [x, z] = at(0, .14);
+    quad(wallGlow, x, y, z, nx, nz, w * 2.1, hh * 2, U1, col, 0, .1);
+  }
+  // имя небоскрёба под крышей
+  if (rnd() < rich * .4 && h > 50) {
+    const w = Math.min(fw * .85, 18), col = pick(NEON), [x, z] = at(0, .45);
+    quad(signs, x, h - w / 8 - 1.4, z, nx, nz, w, w / 4, cellH(Math.floor(rnd() * 32)), col, 0, rnd());
+  }
+}
+
+/* ───────────── Генерация города (полярная сетка) ───────────── */
+const ROAD_R = 170;
+function tower(r, a, w, d, h, opts = {}) {
+  const ca = Math.cos(a), sa = Math.sin(a), rot = Math.PI / 2 - a, x = ca * r, z = sa * r;
+  const style = opts.style ?? Math.floor(rnd() * 4), lit = rr(.16, .5), tint = pick(NEON), seed = rnd();
+  const tiers = h < 60 ? 1 : (rnd() < .4 ? 1 : (rnd() < .6 ? 2 : 3));
+  let y = 0, W = w, D = d, left = h, h1 = h;
+  for (let i = 0; i < tiers; i++) {
+    const th = i === tiers - 1 ? left : left * rr(.5, .7);
+    if (!i) h1 = th;
+    box(x, y, z, rot, W, th, D, style, lit, tint, (seed + i * .013) % 1);
+    y += th; left -= th;
+    if (i < tiers - 1) { const k = rr(.62, .84); W *= k; D *= k; }
+  }
+  for (let i = 0, n = 1 + Math.floor(rnd() * 3); i < n; i++) {
+    const ox = rr(-.3, .3) * W, oz = rr(-.3, .3) * D;
+    box(x + sa * ox + ca * oz, y, z - ca * ox + sa * oz, rot, rr(.12, .34) * W, rr(1.5, 5), rr(.12, .34) * D, 8, 0, tint);
+  }
+  if (h > 85) {
+    const ah = rr(9, 26);
+    box(x, y, z, rot, .5, ah, .5, 8, 0, tint);
+    glow(x, y + ah, z, [3, .12, .08], 7, rnd());
+  }
+  if (opts.face) decorate(x + opts.face * ca * d / 2, z + opts.face * sa * d / 2, opts.face * ca, opts.face * sa, w, h1, .92);
+  if (opts.side) decorate(x + opts.side * sa * w / 2, z - opts.side * ca * w / 2, opts.side * sa, -opts.side * ca, d, h1, .75);
+}
+// [радиус, глубина, hMin, hMax, ширина, фасад на бульвар]
+const RINGS = [
+  [206, 28, 46, 125, 24, -1], [134, 26, 40, 110, 22, 1], [252, 30, 70, 165, 27, 0], [92, 28, 60, 150, 20, 0],
+  [302, 34, 80, 190, 33, 0], [360, 42, 80, 210, 40, 0], [430, 50, 90, 235, 48, 0], [520, 60, 110, 270, 60, 0]
+];
+for (const [r, d, h0, h1, tw, face] of RINGS) {
+  const ri = r - d / 2, gap = 12.5 / ri;
+  for (let k = 0; k < 8; k++) {
+    const a0 = k * Math.PI / 4 + gap, a1 = (k + 1) * Math.PI / 4 - gap;
+    const n = Math.max(1, Math.round((a1 - a0) * ri / tw)), st = (a1 - a0) / n;
+    for (let i = 0; i < n; i++) {
+      const h = h0 + (h1 - h0) * Math.pow(rnd(), 1.5);
+      // локальная ось X направлена в сторону уменьшения угла
+      const side = i === 0 ? 1 : (i === n - 1 ? -1 : 0);
+      tower(r, a0 + (i + .5) * st, st * ri - rr(.8, 3.2), d * rr(.94, 1), h, { face, side: r < 310 ? side : 0 });
+    }
+  }
+}
+for (let i = 0; i < 8; i++) tower(45, (i + .5) * Math.PI / 4, 21, 24, rr(90, 165));
+box(0, 0, 0, .4, 42, 150, 42, 4, .45, [.03, .72, 1], .81);
+box(0, 150, 0, .4, 31, 65, 31, 4, .5, [1, .04, .42], .82);
+box(0, 215, 0, .4, 19, 38, 19, 4, .5, [.42, .08, 1], .83);
+box(0, 253, 0, .4, 1, 48, 1, 8, 0, [1, 1, 1]);
+glow(0, 301, 0, [5, .2, .1], 16, .2);
+
+// переходы над бульваром
+for (const k of [0, 2, 3, 5, 6]) {
+  const a = (k + rr(.36, .64)) * Math.PI / 4;
+  box(Math.cos(a) * 169.5, rr(42, 45), Math.sin(a) * 169.5, Math.PI / 2 - a, 5.5, 5, 47, 5, .85, pick(NEON));
+}
+// фонари
+const LAMPS = 56;
+for (let i = 0; i < LAMPS; i++) {
+  const a = (i + .5) * TAU / LAMPS, ca = Math.cos(a), sa = Math.sin(a), rot = Math.PI / 2 - a;
+  for (const [r, s, col] of [[150, 1, [1, .46, .15]], [190, -1, [.3, .72, 1]]]) {
+    box(ca * r, 0, sa * r, rot, .2, 8.2, .2, 8, 0, col);
+    const m = r + s * 1.4, e = r + s * 2.6;
+    box(ca * m, 8.1, sa * m, rot, .14, .14, 2.8, 8, 0, col);
+    box(ca * e, 7.96, sa * e, rot, .45, .12, 1.5, 9, 0, col.map(v => v * 7));
+    glow(ca * e, 7.8, sa * e, col.map(v => v * .55), 9);
+  }
+}
+
+/* ───────────── Здания ───────────── */
+const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0);
+addMesh(instanced(unitBox, { aPos: [B.pos, 4], aSize: [B.size, 3], aA: [B.a, 3], aTint: [B.tint, 3] }, B.n), mat(/* glsl */`
+attribute vec4 aPos;attribute vec3 aSize,aA,aTint;
+varying vec3 vW,vN,vA,vTint;varying vec4 vF;varying float vTop;
+void main(){
+  vec3 p=position*aSize;float c=cos(aPos.w),s=sin(aPos.w);
+  vW=vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z)+aPos.xyz;
+  vN=vec3(c*normal.x+s*normal.z,normal.y,-s*normal.x+c*normal.z);
+  bool sx=abs(normal.x)>.5;
+  float fw=sx?aSize.z:aSize.x;
+  vF=vec4((sx?p.z:p.x)+fw*.5,vW.y,fw,sx?2.+normal.x:5.+normal.z);
+  vTop=aSize.y-p.y;vA=aA;vTint=aTint;
+  gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.);
+}`, /* glsl */`
+varying vec3 vW,vN,vA,vTint;varying vec4 vF;varying float vTop;
+float bx(float f,float m,float w){return smoothstep(m-w,m+w,f)*(1.-smoothstep(1.-m-w,1.-m+w,f));}
+void main(){
+  vec2 uv=vF.xy,fw=fwidth(uv)+1e-4;
+  vec3 V=normalize(cameraPosition-vW),N=normalize(vN),col;
+  float seed=vA.x,st=floor(vA.y+.5),lit=vA.z;
+  vec3 amb=streetGlow(vW.xz)*exp(-max(vW.y,0.)/26.);
+  if(st>8.5){col=vTint;}
+  else if(st>7.5){col=vec3(.006,.007,.011)+amb*.02+fogCol(reflect(-V,N))*.1;}
+  else if(abs(N.y)>.5){
+    col=vec3(.005,.006,.010);
+    if(N.y<0.)col+=vTint*(.12+1.6*smoothstep(.9,.0,abs(uv.x-vF.z*.5)));
+  }else{
+    vec2 cs=vec2(2.6,3.4),mg=vec2(.2,.2);
+    if(st==1.){cs=vec2(6.5,3.7);mg=vec2(.03,.27);}
+    else if(st==2.){cs=vec2(1.7,3.5);mg=vec2(.17,.06);}
+    else if(st==3.){cs=vec2(3.8,4.2);mg=vec2(.27,.23);}
+    else if(st>=4.){cs=vec2(2.2,3.8);mg=vec2(.09,.14);}
+    cs.x=vF.z/max(1.,floor(vF.z/cs.x+.5));
+    vec2 g=uv/cs,id=floor(g),f=fract(g),w=fw/cs;
+    float fs=floor(seed*977.)+vF.w*31.;
+    float win=bx(f.x,mg.x,w.x)*bx(f.y,mg.y,w.y);
+    float h=hash21(id+fs),h2=hash21(id*1.7+fs+51.),h3=hash21(id*2.3+fs+97.),fl=hash21(vec2(id.y,fs));
+    if(h3>.88)h=hash21(id+fs+floor(uT*.06+h2*9.)*3.7);
+    float p=lit*(fl>.86?2.3:(fl<.25?.22:1.));
+    float on=step(h,p);
+    vec3 warm=vec3(1.,.55,.22),cool=vec3(.42,.72,1.);
+    float bias=fract(seed*7.31);
+    vec3 wc=mix(warm,cool,step(bias,h3));
+    wc=mix(wc,vTint,step(.9,h2)*.85);
+    float br=(.22+1.35*h2*h2)*mix(.5,1.15,f.y);
+    br*=1.-.55*step(.6,h3)*step(f.x,.2+.5*h2);
+    float wall=.75+.25*vnoise(uv*vec2(.7,.2)+fs);
+    vec3 base=vec3(.010,.011,.017)*wall+amb*.055*wall+streetGlow(vW.xz+90.)*.0035;
+    float fres=pow(1.-max(dot(N,V),0.),3.);
+    vec3 R=reflect(-V,N);
+    vec3 glass=vec3(.004,.006,.012)+fogCol(R)*(.18+.9*fres);
+    vec3 nearC=mix(base,mix(glass,wc*br,on),win);
+    float cov=(1.-2.*mg.x)*(1.-2.*mg.y);
+    vec3 farC=mix(base,mix(warm,cool,1.-bias)*lit*.52+glass*(1.-lit),cov);
+    col=mix(nearC,farC,smoothstep(.35,1.1,max(w.x,w.y)));
+    // витрины
+    if(vW.y<5.6){
+      float n=max(1.,floor(vF.z/7.+.5));float sx=uv.x/vF.z*n,sid=floor(sx),sf=fract(sx);
+      float sh=hash21(vec2(sid,fs+7.));
+      vec3 sc=mix(sh<.5?warm:cool,sh<.3||sh>.75?vTint:vec3(1.,.2,.6),.55);
+      float m=smoothstep(.04,.06,sf)*smoothstep(.96,.94,sf)*smoothstep(.5,.6,vW.y)*smoothstep(4.7,4.6,vW.y);
+      float shelf=.55+.45*step(.35,fract(sf*6.))*step(.25,fract(vW.y*.8));
+      col=mix(base*1.6,sc*(.45+1.1*sh)*shelf,m*step(.16,sh));
+    }
+    // неоновые контуры
+    float ed=min(uv.x,vF.z-uv.x);
+    float th=min(1.,.3/max(fw.x,.001)),tv=min(1.,.3/max(fw.y,.001));
+    if(fract(seed*13.7)>.74||st==4.)col+=vTint*2.6*th*smoothstep(.3+fw.x,.12,ed);
+    if(fract(seed*5.9)>.62||st>=4.)col+=vTint*2.6*tv*smoothstep(.35+fw.y,.12,vTop);
+    if(st==4.){float b=abs(fract(vW.y/21.)-.5)*21.;col+=vTint*2.2*tv*smoothstep(.4+fw.y,.1,b)*(.6+.4*sin(vW.y*.1-uT*1.6));}
+  }
+  gl_FragColor=vec4(applyFog(col,vW),1.);
+}`));
+
+/* ───────────── Вывески и экраны ───────────── */
+const SIGN_VS = /* glsl */`
+attribute vec2 aL;attribute vec3 aC,aI;
+varying vec2 vUv,vL;varying vec3 vC,vI,vW;
+void main(){vUv=uv;vL=aL;vC=aC;vI=aI;vW=position;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
+const FLICK = /* glsl */`
+float flick(float s){return 1.-.75*step(.8,s)*step(.86,hash21(vec2(floor(uT*14.),s*91.)));}`;
+
+addMesh(quadGeo(signs), mat(SIGN_VS, FLICK + /* glsl */`
+uniform sampler2D uAtlas;
+varying vec2 vUv,vL;varying vec3 vC,vI,vW;
+vec3 screenFx(vec2 q,float asp,float s,vec3 tint){
+  vec2 p=(q-.5)*vec2(1.,asp)*2.;float t=uT+s*50.,m=floor(fract(s*17.)*4.);vec3 c2=tint.brg,c;
+  if(m<1.){
+    float sun=smoothstep(.64,.61,length(p-vec2(0.,.08)));
+    float bars=smoothstep(-.1,.1,sin(p.y*34.+t*2.)+(p.y+.35)*2.4);
+    c=mix(tint*.25,c2*.12,q.y)+sun*bars*mix(vec3(1.,.05,.4),vec3(1.,.62,.08),clamp(p.y+.5,0.,1.))*1.7;
+  }else if(m<2.){
+    float i=floor(q.x*12.),h=.18+.72*vnoise(vec2(i*3.7,t*2.4));
+    float b=step(q.y,h)*step(.16,fract(q.x*12.))*step(.28,fract(q.y*22.));
+    c=mix(c2,tint,q.y)*b*1.7+tint*.05;
+  }else if(m<3.){
+    float l=length(p),a=atan(p.y,p.x);
+    float r=smoothstep(.06,.0,abs(l-.72))*step(0.,sin(a*3.+t))+smoothstep(.05,.0,abs(l-.5))*step(-.3,sin(a*5.-t*1.7));
+    r+=smoothstep(.26,.22,l)*(.6+.4*sin(t*2.));
+    float grid=smoothstep(.94,1.,max(sin(p.x*22.),sin(p.y*22.)))*.2;
+    c=mix(tint,c2,smoothstep(.3,.8,l))*r*1.8+tint*(grid+.05);
+  }else{
+    float y=q.y*asp*4.,row=floor(y),k=mod(row*3.+floor(s*8.),8.),dir=mod(row,2.)*2.-1.;
+    vec2 u=vec2(q.x*.25+t*.018*dir,1.-(k+1.)/16.+clamp(fract(y),.02,.98)/16.);
+    vec4 tx=textureLod(uAtlas,u,1.);
+    c=mix(tint,c2,mod(row,2.))*(tx.g*.9+tx.r*1.8+.06);
+  }
+  return c;
+}
+void main(){
+  vec4 tx=texture2D(uAtlas,vUv);
+  vec2 fw=fwidth(vL);float px=max(fw.x,fw.y);
+  float seed=vI.y;vec3 col;
+  vec2 e=min(vL,1.-vL)*vec2(1.,vI.z);
+  float ed=min(e.x,e.y)*min(1.,1./max(vI.z,.001)*2.+.5);
+  if(vI.x<.5){
+    float f=flick(seed);
+    float un=vI.z>1.?1.:vI.z*2.;
+    float fr=smoothstep(.055*un,.035*un,abs(ed-.07*un));
+    col=vec3(.004,.004,.008)+vC*.05+(vC*(tx.g*1.5+fr*1.5)+mix(vC,vec3(1.),.45)*tx.r*3.6)*f;
+  }else if(vI.x<1.5){
+    col=screenFx(vL,vI.z,seed,vC)*1.35;
+    float led=.7+.3*sin(vL.y*vI.z*420.)*sin(vL.x*420.);
+    col*=mix(led,.7,smoothstep(.002,.008,px));
+    col*=.92+.08*sin(vL.y*7.-uT*3.);
+    col=mix(vec3(.01),col,smoothstep(.0,.02,min(e.x,e.y)));
+  }else col=vC*2.6*flick(seed);
+  gl_FragColor=vec4(applyFog(col,vW),1.);
+}`, { uAtlas: { value: atlas } }));
+
+addMesh(quadGeo(wallGlow), mat(SIGN_VS, FLICK + /* glsl */`
+varying vec2 vUv,vL;varying vec3 vC,vI,vW;
+void main(){
+  vec2 q=vL*2.-1.;float g=max(0.,exp(-dot(q,q)*3.2)-.041);
+  gl_FragColor=vec4(vC*g*.3*flick(vI.y)*(1.-fogAmt(vW)),1.);
+}`, {}, ADD), 1);
+
+/* ───────────── Ореолы фонарей и маяков ───────────── */
+const plane = new THREE.PlaneGeometry(2, 2);
+addMesh(instanced(plane, { aP: [G.p, 3], aC: [G.c, 3], aS: [G.s, 2] }, G.n), mat(/* glsl */`
+attribute vec3 aP,aC;attribute vec2 aS;varying vec2 vQ;varying vec3 vC;
+void main(){
+  vQ=position.xy;
+  float b=aS.y<0.?1.:.08+pow(.5+.5*sin(uT*2.4+aS.y*6.283),6.);
+  vC=aC*b*(1.-fogAmt(aP)*.8);
+  vec4 m=viewMatrix*vec4(aP,1.);m.xy+=position.xy*aS.x*.5;m.z+=.8;
+  gl_Position=projectionMatrix*m;
+}`, /* glsl */`
+varying vec2 vQ;varying vec3 vC;
+void main(){float d=dot(vQ,vQ);float g=max(0.,exp(-d*4.5)-.0111)*.5+exp(-d*60.);gl_FragColor=vec4(vC*g*step(d,1.),1.);}`, {}, ADD), 3);
+
+/* ───────────── Летающие и наземные машины ───────────── */
+const C = { a: [], b: [], c: [], n: 0 };
+// kind 0 — круг, 1 — радиальный проспект
+function car(kind, r, phase, speed, h, trail, wob, scale, col, dir = 0) {
+  C.a.push(r, phase, speed, h); C.b.push(kind + dir * 10, trail, wob, scale); C.c.push(...col); C.n++;
+}
+const TR = [[1, .05, .35], [.04, .65, 1], [1, .25, .03], [.5, .1, 1], [1, .05, .1], [.05, .9, .8]];
+for (const [r, v] of [[160, 15], [167, 19], [173, -18], [180, -14]])
+  for (let i = 0; i < 11; i++) car(0, r, (i + rr(-.3, .3)) / 11 * TAU, v, .8, 16, 0, 1, v > 0 ? [1, .04, .06] : [1, .1, .05]);
+for (let i = 0; i < 50; i++) {
+  const s = rnd() < .5 ? 1 : -1;
+  car(0, s > 0 ? rr(155, 168) : rr(172, 185), rnd() * TAU, s * rr(20, 38), rr(56, 118), rr(45, 110), rr(.6, 2), 1.45, pick(TR));
+}
+for (let i = 0; i < 14; i++) {
+  const s = i % 2 ? 1 : -1;
+  car(0, s > 0 ? 158 : 182, rnd() * TAU, s * rr(17, 25), rr(27, 37), rr(30, 60), .3, 1.25, pick(TR));
+}
+for (let i = 0; i < 22; i++) car(0, i % 2 ? 113.5 : 228.5, rnd() * TAU, (i % 4 < 2 ? 1 : -1) * rr(18, 32), rr(30, 100), rr(40, 80), .5, 1.3, pick(TR));
+for (let i = 0; i < 26; i++) car(0, rr(60, 250), rnd() * TAU, (rnd() < .5 ? 1 : -1) * rr(26, 48), rr(182, 235), rr(80, 160), 3, 1.9, pick(TR));
+for (let k = 0; k < 8; k++) for (let i = 0; i < 6; i++)
+  car(1, i % 2 ? 5 : -5, rnd() * 480, (i % 2 ? 1 : -1) * rr(20, 34), rr(54, 112), rr(40, 80), 0, 1.4, pick(TR), k);
+
+const CAR_ATTR = { aA: [C.a, 4], aB: [C.b, 4], aCol: [C.c, 3] };
+const CAR_GLSL = /* glsl */`
+attribute vec4 aA,aB;attribute vec3 aCol;
+vec3 carPos(float back,out float env){
+  float kind=mod(aB.x,10.),sg=sign(aA.z);
+  if(kind<.5){
+    float an=aA.y+(aA.z*uT-sg*back)/aA.x;
+    float r=aA.x+aB.z*.7*sin(an*4.+aA.y*3.);env=1.;
+    return vec3(cos(an)*r,aA.w+aB.z*sin(an*6.+aA.y*7.),sin(an)*r);
+  }
+  float s=80.+mod(aA.y+aA.z*uT,480.)-sg*back,d=floor(aB.x/10.+.01)*.78539816;
+  env=smoothstep(80.,125.,s)*(1.-smoothstep(480.,560.,s));
+  vec2 u=vec2(cos(d),sin(d));
+  vec2 p=u*s+vec2(-u.y,u.x)*aA.x;
+  return vec3(p.x,aA.w,p.y);
+}`;
+
+function carGeometry() {
+  const pos = [], nor = [], em = [];
+  const add = (w, h, d, x, y, z, e, taper = 1) => {
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed(), p = g.attributes.position, n = g.attributes.normal;
+    for (let i = 0; i < p.count; i++) {
+      const k = p.getY(i) > 0 ? taper : 1;
+      pos.push(p.getX(i) * k + x, p.getY(i) + y, p.getZ(i) * k + z);
+      nor.push(n.getX(i), n.getY(i), n.getZ(i)); em.push(...e);
+    }
+  };
+  add(2.1, .62, 4.8, 0, 0, 0, [0, 0, 0, 0], .9);
+  add(1.7, .55, 2.6, 0, .55, -.25, [0, 0, 0, 0], .62);
+  add(.5, .14, .1, .72, .02, 2.42, [5, 5.8, 7, 0]);
+  add(.5, .14, .1, -.72, .02, 2.42, [5, 5.8, 7, 0]);
+  add(1.9, .12, .1, 0, .08, -2.42, [6, .15, .1, 0]);
+  add(1.5, .06, 3.4, 0, -.36, 0, [0, 0, 0, 2.2]);
+  add(.05, .07, 3.8, 1.04, -.1, 0, [0, 0, 0, 2]);
+  add(.05, .07, 3.8, -1.04, -.1, 0, [0, 0, 0, 2]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aEm', new THREE.Float32BufferAttribute(em, 4));
+  return g;
+}
+addMesh(instanced(carGeometry(), CAR_ATTR, C.n), mat(CAR_GLSL + /* glsl */`
+attribute vec4 aEm;varying vec3 vE,vN,vW;
+void main(){
+  float env,e2;vec3 c=carPos(0.,env),q=carPos(1.,e2);
+  vec3 f=normalize(c-q),r=normalize(cross(vec3(0.,1.,0.),f)),u=cross(f,r);
+  float bank=(aA.w>5.&&mod(aB.x,10.)<.5)?.16*sign(aA.z):0.;
+  float cb=cos(bank),sb=sin(bank);vec3 r2=r*cb+u*sb,u2=u*cb-r*sb;
+  vec3 p=position*aB.w*step(.01,env);
+  vW=c+r2*p.x+u2*p.y+f*p.z;
+  vN=r2*normal.x+u2*normal.y+f*normal.z;
+  vE=(aEm.rgb+aCol*aEm.w)*env;
+  gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.);
+}`, /* glsl */`
+varying vec3 vE,vN,vW;
+void main(){
+  vec3 V=normalize(cameraPosition-vW),N=normalize(vN);
+  float fr=pow(1.-max(dot(N,V),0.),3.);
+  vec3 c=vec3(.008,.009,.014)+fogCol(reflect(-V,N))*(.35+1.4*fr)+streetGlow(vW.xz)*.03*max(-N.y,0.)+vE;
+  gl_FragColor=vec4(applyFog(c,vW),1.);
+}`));
+
+// световые следы — ленты, полностью на GPU
+const SEG = 30, tp = [], ti = [];
+for (let i = 0; i <= SEG; i++) {
+  const s = Math.pow(i / SEG, 1.3);
+  tp.push(s, -1, 0, s, 1, 0);
+  if (i < SEG) { const o = i * 2; ti.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); }
+}
+const trailGeo = new THREE.BufferGeometry();
+trailGeo.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
+trailGeo.setIndex(ti);
+addMesh(instanced(trailGeo, CAR_ATTR, C.n), mat(CAR_GLSL + /* glsl */`
+varying vec2 vQ;varying vec3 vC;
+void main(){
+  float s=position.x,b=s*aB.y+2.3*aB.w,env,e2;
+  vec3 p=carPos(b,env),q=carPos(b+.6,e2);
+  vec3 tg=normalize(p-q),vd=cameraPosition-p;
+  vec3 sd=normalize(cross(tg,vd)+vec3(0.,1e-3,0.));
+  float w=max(.95*aB.w*(1.-s*.65),length(vd)*.0016);
+  p+=sd*position.y*w;
+  vQ=vec2(s,position.y);
+  vC=aCol*env*(1.-fogAmt(p)*.85);
+  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+}`, /* glsl */`
+varying vec2 vQ;varying vec3 vC;
+void main(){
+  float a=pow(1.-vQ.x,2.1),x=vQ.y;
+  float d=(abs(x)-.6)/.2;
+  float pr=exp(-d*d)+.35*exp(-x*x*4.);
+  pr*=smoothstep(1.,.85,abs(x));
+  gl_FragColor=vec4((vC*2.+vec3(.5)*vC.r*pow(a,6.))*pr*a,1.);
+}`, {}, { ...ADD, side: THREE.DoubleSide }), 2);
+
+// блики фар и стоп-сигналов
+const flareGeo = new THREE.BufferGeometry();
+flareGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+  -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1, -1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1], 3));
+flareGeo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+addMesh(instanced(flareGeo, CAR_ATTR, C.n), mat(CAR_GLSL + /* glsl */`
+varying vec2 vQ;varying vec3 vC;
+void main(){
+  float env,e2;vec3 p=carPos(0.,env),f=normalize(p-carPos(1.,e2));
+  float e=position.z;p+=f*e*2.6*aB.w;
+  float k=max(0.,dot(normalize(cameraPosition-p),f*e));
+  vC=(e>0.?vec3(.75,.88,1.1)*pow(k,3.)*1.5:vec3(1.1,.05,.04)*k*.8)*env*(1.-fogAmt(p)*.8);
+  vQ=position.xy;
+  vec4 m=viewMatrix*vec4(p,1.);m.xy+=position.xy*(e>0.?3.4:2.2)*aB.w;
+  gl_Position=projectionMatrix*m;
+}`, /* glsl */`
+varying vec2 vQ;varying vec3 vC;
+void main(){float d=dot(vQ,vQ);gl_FragColor=vec4(vC*max(0.,exp(-d*5.)-.0067),1.);}`, {}, ADD), 3);
+
+/* ───────────── Прожекторы ───────────── */
+const beamGeo = new THREE.CylinderGeometry(15, .8, 420, 28, 1, true).translate(0, 210, 0);
+const beamMat = mat(/* glsl */`
+varying vec3 vN,vW;varying float vY;
+void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=mat3(modelMatrix)*normal;vY=position.y/420.;gl_Position=projectionMatrix*viewMatrix*w;}`, /* glsl */`
+varying vec3 vN,vW;varying float vY;
+void main(){
+  float e=pow(abs(dot(normalize(vN),normalize(cameraPosition-vW))),2.4);
+  gl_FragColor=vec4(vec3(.35,.6,1.)*e*pow(1.-clamp(vY,0.,1.),1.8)*.13,1.);
+}`, {}, { ...ADD, side: THREE.DoubleSide });
+const beams = [];
+for (let i = 0; i < 6; i++) {
+  const m = addMesh(beamGeo, beamMat, 1), a = i / 6 * TAU + .5, r = i % 2 ? 92 : 278;
+  m.position.set(Math.cos(a) * r, 60, Math.sin(a) * r);
+  beams.push(m);
+}
+
+/* ───────────── Небо ───────────── */
+const sky = addMesh(new THREE.SphereGeometry(1000, 32, 20), mat(/* glsl */`
+varying vec3 vD;
+void main(){vD=position;vec4 p=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);gl_Position=p.xyww;}`, /* glsl */`
+varying vec3 vD;
+void main(){
+  vec3 d=normalize(vD);vec3 c=fogCol(d);
+  float up=smoothstep(.03,.35,d.y);
+  vec2 u=d.xz/(max(d.y,0.)+.18);
+  float n=fbm(u*1.3+vec2(uT*.012,uT*.005)),n2=fbm(u*3.1-uT*.01+n*2.);
+  float cl=smoothstep(.36,.78,n*.7+n2*.35);
+  vec3 lit=mix(vec3(.13,.03,.12),vec3(.02,.075,.13),smoothstep(.3,.7,vnoise(u*.6+4.)));
+  c+=lit*cl*up*(1.-.55*smoothstep(.3,1.,d.y));
+  vec3 md=normalize(vec3(.35,.46,-.82));float m=dot(d,md);
+  float disc=smoothstep(.99825,.9984,m);
+  c+=(vec3(.75,.85,1.)*disc*(.7+.3*vnoise(d.xy*70.))*1.2+vec3(.10,.14,.26)*pow(max(m,0.),70.))*(1.-cl*.8);
+  gl_FragColor=vec4(c,1.);
+}`, {}, { side: THREE.BackSide, depthWrite: false }), 10);
+
+/* ───────────── Мокрый асфальт с планарными отражениями ───────────── */
+const HF = { type: THREE.HalfFloatType, format: THREE.RGBAFormat };
+const reflRT = new THREE.WebGLRenderTarget(4, 4, { ...HF, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+const texM = new THREE.Matrix4();
+const ground = addMesh(new THREE.PlaneGeometry(2400, 2400, 1, 1).rotateX(-Math.PI / 2), mat(/* glsl */`
+uniform mat4 uTM;varying vec3 vW;varying vec4 vR;
+void main(){vW=position;vR=uTM*vec4(position,1.);gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`, /* glsl */`
+uniform sampler2D uRefl;varying vec3 vW;varying vec4 vR;
+vec2 ripple(vec2 p,float t){
+  vec2 i=floor(p),f=fract(p)-.5;float h=hash21(i),k=fract(t*.9+h);
+  vec2 d=f-(vec2(hash21(i+7.),hash21(i+13.))-.5)*.35;float l=length(d);
+  float w=sin((l-k*.3)*48.)*smoothstep(.08,0.,abs(l-k*.3))*(1.-k);
+  return d/(l+.001)*w;
+}
+float ln(float r,float c,float w,float f){return smoothstep(w+f,w-f*.5,abs(r-c))*min(1.,w/f*1.5);}
+void main(){
+  vec2 p=vW.xz;float r=length(p),a=atan(p.y,p.x),fr=max(length(fwidth(p)),.004);
+  float dist=distance(vW,cameraPosition);
+  vec3 V=normalize(cameraPosition-vW);
+  bool walk=(r>147.&&r<151.)||(r>189.&&r<192.5);
+  float big=fbm(p*.075),pud=smoothstep(.44,.60,big);
+  float det=1.-smoothstep(25.,110.,dist);
+  if(walk)pud*=.35;
+  // микрорельеф и круги от дождя
+  vec2 nz=(vec2(vnoise(p*5.),vnoise(p*5.+31.))-.5)*.045*(1.-pud)*(.3+.7*det)
+         +(vec2(vnoise(p*.9+uT*.25),vnoise(p*.9+40.-uT*.2))-.5)*.010;
+  float nr=1.-smoothstep(12.,55.,dist);
+  if(nr>.0)nz+=(ripple(p*1.1,uT)+ripple(p*1.7+9.,uT*1.15))*.016*(.25+.75*pud)*nr;
+  // растянутое по вертикали отражение
+  float rough=mix(1.,.07,pud);
+  vec2 uv=vR.xy/vR.w+nz*vec2(.55,1.1);
+  float j=hash21(gl_FragCoord.xy+fract(uT)*61.)-.5;
+  vec3 rf=vec3(0.);float ws=0.;
+  for(int i=-3;i<=3;i++){
+    float k=(float(i)+j)/3.,w=exp(-k*k*1.6);
+    vec2 q=uv+vec2(0.,k*.085*rough);
+    rf+=textureLod(uRefl,clamp(q,vec2(.002),vec2(.998)),rough*3.2).rgb*w;ws+=w;
+  }
+  rf=min(rf/ws,vec3(7.));
+  float fres=pow(1.-max(V.y,0.),3.5);
+  float ks=mix(.20,.92,fres)*mix(.62,1.,pud);
+  // свет фонарей
+  float st=6.2831853/56.,da=(fract(a/st)-.5)*st*r;
+  float p1=r-152.6,p2=r-187.4;
+  vec3 L=streetGlow(p)*.35
+    +vec3(1.,.46,.15)*2.6*exp(-(p1*p1+da*da)/34.)
+    +vec3(.3,.72,1.)*2.2*exp(-(p2*p2+da*da)/34.);
+  float gr=mix(.85,.6+.8*vnoise(p*14.),det);
+  float alb=.030*gr*mix(1.,.45,pud);
+  if(walk){
+    vec2 tl=abs(fract(vec2(r,a*150.)/1.0)-.5);
+    alb=.045*(1.-.5*det*smoothstep(.44,.48,max(tl.x,tl.y)));
+  }
+  // разметка
+  float wear=smoothstep(.22,.55,vnoise(p*1.7)*.6+vnoise(p*7.)*.4);
+  float dash=step(.45,fract(a/6.2831853*132.));
+  float aa=abs(fract(a/.78539816+.5)-.5)*.78539816*r;
+  float road=smoothstep(12.,14.,aa);
+  float mk=(ln(r,164.,.09,fr)+ln(r,176.5,.09,fr))*dash+ln(r,153.4,.08,fr)+ln(r,186.6,.08,fr);
+  float yl=ln(r,169.75,.08,fr)+ln(r,170.25,.08,fr);
+  float cw=step(14.5,aa)*step(aa,18.)*step(154.5,r)*step(r,185.5)*smoothstep(.0,.1,abs(fract(r/1.3)-.5)-.22);
+  float notcw=1.-step(13.5,aa)*step(aa,19.);
+  vec3 paint=(vec3(.34)*(mk*road*notcw+cw)+vec3(.42,.26,.05)*yl*road*notcw)*wear;
+  vec3 col=(vec3(alb)+paint*mix(1.,.5,pud))*L+rf*ks;
+  col*=1.-.5*(smoothstep(.25,.0,abs(r-151.))+smoothstep(.25,.0,abs(r-189.)));
+  gl_FragColor=vec4(applyFog(col,vW),1.);
+}`, { uRefl: { value: reflRT.texture }, uTM: { value: texM } }), 5);
+
+/* ───────────── Дождь ───────────── */
+const RAIN = 3600, rp = [], re = [];
+for (let i = 0; i < RAIN; i++) {
+  const x = rnd(), y = rnd(), z = rnd(), s = rnd();
+  rp.push(x, y, z, x, y, z); re.push(0, s, 1, s);
+}
+const rainGeo = new THREE.BufferGeometry();
+rainGeo.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
+rainGeo.setAttribute('aE', new THREE.Float32BufferAttribute(re, 2));
+const rain = new THREE.LineSegments(rainGeo, mat(/* glsl */`
+attribute vec2 aE;varying float vA;varying vec3 vC;
+void main(){
+  vec3 bx=vec3(72.,46.,72.),p=position*bx;
+  p.y-=uT*(24.+aE.y*10.);p.x+=uT*2.2;
+  p=mod(p-cameraPosition,bx)-bx*.5+cameraPosition;
+  float d=distance(p,cameraPosition);
+  p+=vec3(-.08,1.,0.)*aE.x*(.7+aE.y*.7);
+  vA=(1.-aE.x*.8)*smoothstep(1.5,6.,d)*(1.-smoothstep(20.,36.,d));
+  vC=mix(vec3(.45,.55,.8),streetGlow(p.xz),.45);
+  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+}`, /* glsl */`
+varying float vA;varying vec3 vC;
+void main(){gl_FragColor=vec4(vC*vA*.13,1.);}`, {}, ADD));
+rain.frustumCulled = false;
+rain.renderOrder = 4;
+scene.add(rain);
+
+/* ───────────── Постобработка ───────────── */
+const mainRT = new THREE.WebGLRenderTarget(4, 4, { ...HF, samples: 4 });
+const LV = 6;
+const bloom = Array.from({ length: LV }, () => new THREE.WebGLRenderTarget(4, 4, { ...HF, depthBuffer: false }));
+const fsScene = new THREE.Scene(), fsCam = new THREE.Camera();
+const tri = new THREE.BufferGeometry();
+tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+const fsMesh = new THREE.Mesh(tri);
+fsMesh.frustumCulled = false;
+fsScene.add(fsMesh);
+const FSV = `varying vec2 vUv;void main(){vUv=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}`;
+const fsMat = (fs, uniforms, o = {}) => new THREE.ShaderMaterial({ uniforms, vertexShader: FSV, fragmentShader: fs, depthTest: false, depthWrite: false, ...o });
+
+const downMat = fsMat(/* glsl */`
+uniform sampler2D tS;uniform vec2 px;uniform float first;varying vec2 vUv;
+vec3 s(float x,float y){
+  vec3 c=min(texture2D(tS,vUv+vec2(x,y)*px).rgb,vec3(14.));
+  if(first>.5){float l=max(c.r,max(c.g,c.b));c*=smoothstep(.25,1.5,l);}
+  return c;
+}
+void main(){
+  vec3 c=s(0.,0.)*.125;
+  c+=(s(-1.,-1.)+s(1.,-1.)+s(-1.,1.)+s(1.,1.))*.125;
+  c+=(s(-2.,0.)+s(2.,0.)+s(0.,-2.)+s(0.,2.))*.0625;
+  c+=(s(-2.,-2.)+s(2.,-2.)+s(-2.,2.)+s(2.,2.))*.03125;
+  gl_FragColor=vec4(c,1.);
+}`, { tS: { value: null }, px: { value: new THREE.Vector2() }, first: { value: 0 } });
+
+const upMat = fsMat(/* glsl */`
+uniform sampler2D tS;uniform vec2 px;varying vec2 vUv;
+vec3 s(float x,float y){return texture2D(tS,vUv+vec2(x,y)*px).rgb;}
+void main(){
+  vec3 c=s(0.,0.)*4.+(s(-1.,0.)+s(1.,0.)+s(0.,-1.)+s(0.,1.))*2.+s(-1.,-1.)+s(1.,-1.)+s(-1.,1.)+s(1.,1.);
+  gl_FragColor=vec4(c/16.*.9,1.);
+}`, { tS: { value: null }, px: { value: new THREE.Vector2() } }, { transparent: true, blending: THREE.AdditiveBlending });
+
+const finalMat = fsMat(/* glsl */`
+uniform sampler2D tS,tB,tF;uniform float uT,uFade,uAsp;varying vec2 vUv;
+float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+void main(){
+  vec2 d=vUv-.5;float r2=dot(d,d);
+  vec2 ca=d*r2*.011;
+  vec3 c=vec3(texture2D(tS,vUv+ca).r,texture2D(tS,vUv).g,texture2D(tS,vUv-ca).b);
+  c+=texture2D(tB,vUv).rgb*.17;
+  // анаморфные блики
+  vec3 f=vec3(0.);
+  for(int i=-7;i<=7;i++){float k=float(i);f+=max(texture2D(tF,vUv+vec2(k*.021,0.)).rgb-.55,0.)*exp(-k*k*.045);}
+  c+=dot(f,vec3(.333))*vec3(.10,.26,.62)*.028;
+  c*=1.18;
+  c*=mix(1.,.28,smoothstep(.12,.62,dot(d*vec2(min(uAsp*.62,1.15),1.),d*vec2(min(uAsp*.62,1.15),1.))*1.5));
+  c=aces(c);
+  float l=dot(c,vec3(.2126,.7152,.0722));
+  c=mix(vec3(l),c,1.12);
+  c+=mix(vec3(-.002,.004,.009),vec3(.010,.002,-.004),smoothstep(0.,.7,l));
+  c=pow(max(c,0.),vec3(1./2.2));
+  c=mix(c,c*c*(3.-2.*c),.32);
+  float g=h(gl_FragCoord.xy+fract(uT*7.13)*913.)-.5;
+  c+=g*mix(.040,.014,l);
+  gl_FragColor=vec4(c*uFade,1.);
+}`, {
+  tS: { value: mainRT.texture }, tB: { value: bloom[0].texture }, tF: { value: bloom[2].texture },
+  uT, uFade: { value: 0 }, uAsp: { value: 1 }
+});
+
+function pass(m, target) {
+  fsMesh.material = m;
+  renderer.setRenderTarget(target);
+  renderer.render(fsScene, fsCam);
+}
+
+/* ───────────── Размер и адаптивное качество ───────────── */
+let quality = 1;
+function resize() {
+  const w = Math.max(2, innerWidth), h = Math.max(2, innerHeight);
+  let k = Math.min(devicePixelRatio || 1, 1.5);
+  k = Math.min(k, Math.sqrt(3.2e6 / (w * h))) * quality;   // не больше ~3.2 Мп
+  const W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(h * k));
+  renderer.setSize(W, H, false);
+  mainRT.setSize(W, H);
+  reflRT.setSize(Math.max(2, W >> 1), Math.max(2, H >> 1));
+  bloom.forEach((b, i) => b.setSize(Math.max(2, W >> (i + 1)), Math.max(2, H >> (i + 1))));
+  camera.aspect = w / h;
+  camera.fov = w < h ? 74 : 58;
+  camera.updateProjectionMatrix();
+  finalMat.uniforms.uAsp.value = w / h;
+}
+addEventListener('resize', resize);
+resize();
+
+let acc = 0, frames = 0, prevAvg = 0, fails = 0, locked = false, warm = 0;
+function adapt(dt) {
+  if (locked || dt > .12) return;
+  warm += dt;
+  if (warm < 2) return;
+  acc += dt; frames++;
+  if (frames < 50) return;
+  const avg = acc / frames;
+  acc = frames = 0;
+  if (prevAvg && avg > prevAvg * .96) {
+    // снижение разрешения не помогает — частота ограничена не видеокартой
+    if (++fails >= 2) { quality = 1; locked = true; resize(); return; }
+  } else fails = 0;
+  if (avg > 1 / 52 && quality > .55) {
+    prevAvg = avg;
+    quality = Math.max(.55, quality * .86);
+    resize();
+    warm = 1.5;
+  } else { prevAvg = 0; fails = 0; }
+}
+
+/* ───────────── Камера ───────────── */
+const mouse = { x: 0, y: 0, sx: 0, sy: 0 };
+addEventListener('pointermove', e => {
+  mouse.x = e.clientX / innerWidth * 2 - 1;
+  mouse.y = e.clientY / innerHeight * 2 - 1;
+});
+const tgt = new THREE.Vector3(), fwd = new THREE.Vector3(), upv = new THREE.Vector3();
+const bias = new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1);
+
+function moveCamera(t, dt) {
+  const a = t * .06 + .28;
+  const r = ROAD_R + 4.5 * Math.sin(t * .113);
+  const y = 18.5 + 8.5 * Math.sin(t * .087 - .9);
+  camera.position.set(Math.cos(a) * r, y + .12 * Math.sin(t * .9), Math.sin(a) * r);
+  const la = a + .42 + .07 * Math.sin(t * .071);
+  const lr = ROAD_R + 9 * Math.sin(t * .059 + 1.2);
+  tgt.set(Math.cos(la) * lr, y + 4.5 + 6.5 * Math.sin(t * .067 + .4), Math.sin(la) * lr);
+  const k = 1 - Math.exp(-dt * 2);
+  mouse.sx += (mouse.x - mouse.sx) * k;
+  mouse.sy += (mouse.y - mouse.sy) * k;
+  camera.up.set(0, 1, 0);
+  camera.lookAt(tgt);
+  camera.rotateY(-mouse.sx * .14);
+  camera.rotateX(-mouse.sy * .08);
+  camera.rotateZ(-.028 - .014 * Math.sin(t * .13));
+  camera.updateMatrixWorld();
+}
+function setMirror() {
+  camera.getWorldDirection(fwd);
+  upv.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  mirrorCam.position.set(camera.position.x, -camera.position.y, camera.position.z);
+  mirrorCam.up.set(upv.x, -upv.y, upv.z);
+  tgt.set(fwd.x, -fwd.y, fwd.z).add(mirrorCam.position);
+  mirrorCam.lookAt(tgt);
+  mirrorCam.projectionMatrix.copy(camera.projectionMatrix);
+  mirrorCam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+  mirrorCam.updateMatrixWorld();
+  texM.copy(bias).multiply(mirrorCam.projectionMatrix).multiply(mirrorCam.matrixWorldInverse);
+}
+
+/* ───────────── Главный цикл ───────────── */
+let last = performance.now(), time = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const raw = Math.max(0, (now - last) / 1000);
+  last = now;
+  const dt = Math.min(raw, .05);
+  time += dt;
+  uT.value = time;
+  adapt(raw);
+
+  moveCamera(time, dt);
+  setMirror();
+  beams.forEach((b, i) => {
+    b.rotation.set(.38 * Math.sin(time * .17 + i * 2.1), 0, .38 * Math.cos(time * .13 + i * 1.3));
+  });
+
+  // 1. отражённый мир
+  ground.visible = rain.visible = false;
+  renderer.setRenderTarget(reflRT);
+  renderer.clear();
+  renderer.render(scene, mirrorCam);
+  ground.visible = rain.visible = true;
+
+  // 2. основная сцена
+  renderer.setRenderTarget(mainRT);
+  renderer.clear();
+  renderer.render(scene, camera);
+
+  // 3. bloom
+  let src = mainRT;
+  for (let i = 0; i < LV; i++) {
+    downMat.uniforms.tS.value = src.texture;
+    downMat.uniforms.px.value.set(1 / src.width, 1 / src.height);
+    downMat.uniforms.first.value = i ? 0 : 1;
+    pass(downMat, bloom[i]);
+    src = bloom[i];
+  }
+  for (let i = LV - 1; i > 0; i--) {
+    upMat.uniforms.tS.value = bloom[i].texture;
+    upMat.uniforms.px.value.set(1 / bloom[i].width, 1 / bloom[i].height);
+    pass(upMat, bloom[i - 1]);
+  }
+
+  // 4. цветокоррекция и вывод
+  const f = Math.min(1, time / 3);
+  finalMat.uniforms.uFade.value = f * f * (3 - 2 * f);
+  pass(finalMat, null);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

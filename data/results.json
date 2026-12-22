@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-19",
+  "updated": "2026-12-22",
   "reference": "anthropic/claude-opus-5.5",
   "models": [
     {
@@ -71,6 +71,148 @@
       "video": {
         "url": "https://www.youtube.com/shorts/7Ho4li7JCs0",
         "publish_at": "2026-12-13T20:52:03+03:00"
+      }
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.6",
+      "name": "Claude Sonnet 5.6",
+      "complete": true,
+      "tasks": {
+        "пальцы": 10.0,
+        "портрет": 5.0,
+        "заставка": 8.0,
+        "3d-сцена": 10.0
+      },
+      "task_usage": {
+        "пальцы": {
+          "runs": 5,
+          "tokens_in": 7708,
+          "tokens_out": 936,
+          "tokens_total": 8644,
+          "cost": 0.040172,
+          "estimated": true
+        },
+        "портрет": {
+          "runs": 1,
+          "tokens_in": 1958,
+          "tokens_out": 35783,
+          "tokens_total": 37741,
+          "cost": 0.36565800000000004,
+          "estimated": true
+        },
+        "заставка": {
+          "runs": 1,
+          "tokens_in": 919,
+          "tokens_out": 17584,
+          "tokens_total": 18503,
+          "cost": 0.179512,
+          "estimated": true
+        },
+        "3d-сцена": {
+          "runs": 1,
+          "tokens_in": 919,
+          "tokens_out": 42148,
+          "tokens_total": 43067,
+          "cost": 0.425152,
+          "estimated": true
+        }
+      },
+      "works": {
+        "заставка": {
+          "url": "works/anthropic/claude-sonnet-5.6/intro.html"
+        },
+        "3d-сцена": {
+          "url": "works/anthropic/claude-sonnet-5.6/city.html"
+        },
+        "портрет": {
+          "url": "works/anthropic/claude-sonnet-5.6/portrait.svg"
+        }
+      },
+      "quality": 8.25,
+      "efficiency": 7.821910596036406,
+      "total": 81.21573178810921,
+      "price": 1.010494,
+      "calls": 8,
+      "seconds": 542.0,
+      "tokens_out": 96451,
+      "fingers": 5,
+      "correct": 5,
+      "last": "2026-12-22",
+      "duel": {
+        "reference": "anthropic/claude-opus-5.5",
+        "total": 81.21573178810921,
+        "reference_total": 72.75
+      }
+    },
+    {
+      "id": "anthropic/claude-opus-5.6",
+      "name": "Claude Opus 5.6",
+      "complete": true,
+      "tasks": {
+        "пальцы": 10.0,
+        "портрет": 10.0,
+        "заставка": 7.0,
+        "3d-сцена": 8.0
+      },
+      "task_usage": {
+        "пальцы": {
+          "runs": 5,
+          "tokens_in": 7696,
+          "tokens_out": 777,
+          "tokens_total": 8473,
+          "cost": 0.077068,
+          "estimated": true
+        },
+        "портрет": {
+          "runs": 1,
+          "tokens_in": 1951,
+          "tokens_out": 27736,
+          "tokens_total": 29687,
+          "cost": 0.57032,
+          "estimated": true
+        },
+        "заставка": {
+          "runs": 1,
+          "tokens_in": 915,
+          "tokens_out": 25745,
+          "tokens_total": 26660,
+          "cost": 0.522212,
+          "estimated": true
+        },
+        "3d-сцена": {
+          "runs": 1,
+          "tokens_in": 915,
+          "tokens_out": 46384,
+          "tokens_total": 47299,
+          "cost": 0.934992,
+          "estimated": true
+        }
+      },
+      "works": {
+        "заставка": {
+          "url": "works/anthropic/claude-opus-5.6/intro.html"
+        },
+        "3d-сцена": {
+          "url": "works/anthropic/claude-opus-5.6/city.html"
+        },
+        "портрет": {
+          "url": "works/anthropic/claude-opus-5.6/portrait.svg"
+        }
+      },
+      "quality": 8.75,
+      "efficiency": 6.651132816010384,
+      "total": 81.20339844803115,
+      "price": 2.1045920000000002,
+      "calls": 8,
+      "seconds": 777.9,
+      "tokens_out": 100642,
+      "fingers": 5,
+      "correct": 5,
+      "last": "2026-12-22",
+      "duel": {
+        "reference": "openai/gpt-6.3-astra",
+        "total": 79.21502889508221,
+        "reference_total": 85.0
       }
     },
     {
@@ -747,7 +889,7 @@
     },
     {
       "id": "google/gemini-helium",
-      "name": "Gemini Helium",
+      "name": "Gemini 4 Helium",
       "complete": true,
       "tasks": {
         "пальцы": 10.0,
